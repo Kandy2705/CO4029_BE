@@ -42,18 +42,31 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The packages ship inside the upload (App Service does not build a OneDeploy upload).
+      - name: Package
+        run: |
+          mkdir -p package
+          cp ChatbotService/app.py package/
+          pip install --only-binary=:all: --target package/.packages -r ChatbotService/requirements.txt
+
       # Secrets (SUPABASE_SERVICE_ROLE_KEY, CHATBOT_API_KEY) are set once in the Azure Portal, never here.
       - name: Configure runtime
         run: |
           rg=$(az webapp list --query "[?name=='ar-agentic-chatbot'].resourceGroup | [0]" -o tsv)
           test -n "$rg" || { echo "Web App ar-agentic-chatbot not found"; exit 1; }
           az webapp config appsettings set -g "$rg" -n ar-agentic-chatbot --settings \
-            SUPABASE_URL=https://lhmwbucmavlmxdcprcqs.supabase.co SCM_DO_BUILD_DURING_DEPLOYMENT=true > /dev/null
+            SUPABASE_URL=https://lhmwbucmavlmxdcprcqs.supabase.co SCM_DO_BUILD_DURING_DEPLOYMENT=false \
+            PYTHONPATH=/home/site/wwwroot/.packages > /dev/null
           az webapp config set -g "$rg" -n ar-agentic-chatbot \
-            --startup-file "gunicorn -w 2 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 app:app" > /dev/null
+            --startup-file "python -m gunicorn -w 1 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 --timeout 120 app:app" > /dev/null
+          az webapp start -g "$rg" -n ar-agentic-chatbot > /dev/null
 
       - name: Deploy
         uses: azure/webapps-deploy@v3
         with:
           app-name: ar-agentic-chatbot
-          package: ChatbotService
+          package: package
