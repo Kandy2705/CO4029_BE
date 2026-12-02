@@ -20,6 +20,9 @@
         <Content Remove="Tests/**" />
         <None Remove="Tests/**" />
         <EmbeddedResource Remove="Tests/**" />
+        <Compile Remove="ChatbotService/**" />
+        <Content Remove="ChatbotService/**" />
+        <None Remove="ChatbotService/**" />
     </ItemGroup>
 
 </Project>

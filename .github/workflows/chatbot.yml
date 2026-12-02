@@ -1,0 +1,59 @@
+name: Deploy chatbot service to Azure Web App - ar-agentic-chatbot
+
+# The assistant's answering service (ChatbotService/). Tested on every change, deployed from master.
+on:
+  push:
+    branches: [master]
+    paths: ['ChatbotService/**', '.github/workflows/chatbot.yml']
+  pull_request:
+    paths: ['ChatbotService/**']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ChatbotService
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Secrets (SUPABASE_SERVICE_ROLE_KEY, CHATBOT_API_KEY) are set once in the Azure Portal, never here.
+      - name: Configure runtime
+        run: |
+          rg=$(az webapp list --query "[?name=='ar-agentic-chatbot'].resourceGroup | [0]" -o tsv)
+          test -n "$rg" || { echo "Web App ar-agentic-chatbot not found"; exit 1; }
+          az webapp config appsettings set -g "$rg" -n ar-agentic-chatbot --settings \
+            SUPABASE_URL=https://lhmwbucmavlmxdcprcqs.supabase.co SCM_DO_BUILD_DURING_DEPLOYMENT=true > /dev/null
+          az webapp config set -g "$rg" -n ar-agentic-chatbot \
+            --startup-file "gunicorn -w 2 -k uvicorn.workers.UvicornWorker -b 0.0.0.0:8000 app:app" > /dev/null
+
+      - name: Deploy
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ar-agentic-chatbot
+          package: ChatbotService

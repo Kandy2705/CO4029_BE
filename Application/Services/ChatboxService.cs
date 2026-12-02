@@ -29,7 +29,8 @@ public class ChatboxService
         this.chatbotApiService = chatbotApiService;
     }
 
-    public async Task<ChatbotApiResponse> CreateChatbox(string accessToken, CreateChatboxRequest request)
+    /// <summary>Asks the chatbot service, stores the question and the reply, and returns both (question first).</summary>
+    public async Task<IEnumerable<ChatboxReponse>> CreateChatbox(string accessToken, CreateChatboxRequest request)
     {
         var user = await AccessToken.GetUser(accessToken, _supabaseClient, userRepository);
 
@@ -38,9 +39,57 @@ public class ChatboxService
             throw new KeyNotFoundException("Không tìm thấy History với ID đã cung cấp.");
         EnsureCanReadHistory(user, history);
 
-        var aiResult = await chatbotApiService.AskAsync(request.Content!, request.History_id!, user.id);
+        string reply;
+        try
+        {
+            reply = ReplyText(await chatbotApiService.AskAsync(request.Content!, request.History_id!, user.id));
+        }
+        catch (HttpRequestException)
+        {
+            reply = AssistantUnavailable;
+        }
 
-        return aiResult;
+        // Both messages are kept so the conversation shows up again in the history screens.
+        var now = DateTime.UtcNow;
+        var question = await chatBoxRepository.CreateAsync(new Chatbox
+        {
+            content = request.Content, contact_person = UserSender, contact_time = now, history_id = history.id,
+        });
+        var answer = await chatBoxRepository.CreateAsync(new Chatbox
+        {
+            content = reply, contact_person = AssistantSender, contact_time = now.AddMilliseconds(1), history_id = history.id,
+        });
+        return new[] { ChatboxMapper.ToReponse(question), ChatboxMapper.ToReponse(answer) };
+    }
+
+    public const string UserSender = "User";
+    public const string AssistantSender = "Assistant";
+    public const string AssistantUnavailable = "Trợ lý tạm thời không phản hồi. Bạn vui lòng thử lại sau.";
+
+    /// <summary>The reply text of the chatbot service: content is {role, content}, a plain string, or a list of such.</summary>
+    public static string ReplyText(ChatbotApiResponse? response)
+    {
+        if (response?.content is not { } content)
+            return AssistantUnavailable;
+
+        switch (content.ValueKind)
+        {
+            case System.Text.Json.JsonValueKind.String:
+                return content.GetString() is { Length: > 0 } text ? text : AssistantUnavailable;
+            case System.Text.Json.JsonValueKind.Object:
+                return content.TryGetProperty("content", out var inner) && inner.ValueKind == System.Text.Json.JsonValueKind.String
+                       && inner.GetString() is { Length: > 0 } value
+                    ? value
+                    : AssistantUnavailable;
+            case System.Text.Json.JsonValueKind.Array:
+                var parts = content.EnumerateArray()
+                    .Select(item => ReplyText(new ChatbotApiResponse(response.type, item)))
+                    .Where(part => part != AssistantUnavailable)
+                    .ToList();
+                return parts.Count > 0 ? string.Join("\n", parts) : AssistantUnavailable;
+            default:
+                return AssistantUnavailable;
+        }
     }
 
     public async Task<IEnumerable<ChatboxReponse>> GetAllChatboxes(string accessToken)
