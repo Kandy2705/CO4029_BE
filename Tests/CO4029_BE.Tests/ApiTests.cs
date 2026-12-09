@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using CO4029_BE.Application.Abstractions;
+using CO4029_BE.Domain.Constants;
 using CO4029_BE.Domain.Entities;
 using CO4029_BE.Infrastructure.Repository;
 using CO4029_BE.Tests.Fakes;
@@ -35,6 +36,9 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
                 services.RemoveAll<IBuildingRepository>();
                 services.RemoveAll<IFloorRepository>();
                 services.RemoveAll<IRoomRepository>();
+                services.RemoveAll<ICategoryRepository>();
+                services.RemoveAll<IQuestionRepository>();
+                services.RemoveAll<IAnswerRepository>();
                 services.RemoveAll<IAuthGateway>();
                 services.RemoveAll<ICurrentUserResolver>();
                 services.RemoveAll<IOtpMailer>();
@@ -44,6 +48,9 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
                 services.AddSingleton<IBuildingRepository>(Buildings);
                 services.AddSingleton<IFloorRepository>(Floors);
                 services.AddSingleton<IRoomRepository>(Rooms);
+                services.AddSingleton<ICategoryRepository>(Bed.Categories);
+                services.AddSingleton<IQuestionRepository>(Bed.Questions);
+                services.AddSingleton<IAnswerRepository>(Bed.Answers);
                 services.AddSingleton<IAuthGateway>(Bed.Auth);
                 services.AddSingleton<IOtpMailer>(Bed.Mailer);
                 services.AddSingleton<TimeProvider>(Bed.Time);
@@ -203,5 +210,57 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         {
             Bed.Mailer.Fail = false;
         }
+    }
+
+    private HttpRequestMessage AsStaff(HttpMethod method, string url, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (body != null) request.Content = JsonContent.Create(body);
+        var staff = Bed.AddUser(Unique("staff"), role: UserRoles.Employee);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", TestBed.TokenFor(staff));
+        return request;
+    }
+
+    [Fact]
+    public async Task Question_status_endpoint_saves_status_and_note_and_rejects_unknown_values()
+    {
+        var question = new Question { ID = "q-" + Guid.NewGuid(), Content = "Phòng H6 ở đâu?" };
+        Bed.Questions.Items[question.ID] = question;
+
+        var bad = await client.SendAsync(AsStaff(HttpMethod.Put, $"/api/v1/contacts/questions/{question.ID}/status",
+            new { status = "Done" }));
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+        Assert.Equal("BAD_REQUEST", (await Body(bad)).GetProperty("errorCode").GetString());
+
+        var ok = await client.SendAsync(AsStaff(HttpMethod.Put, $"/api/v1/contacts/questions/{question.ID}/status",
+            new { status = "Resolved", note = "Đã trả lời qua email" }));
+        Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
+        var data = (await Body(ok)).GetProperty("data");
+        Assert.Equal("Resolved", data.GetProperty("status").GetString());
+        Assert.Equal("Đã trả lời qua email", data.GetProperty("note").GetString());
+    }
+
+    [Fact]
+    public async Task Bulk_delete_of_a_category_in_use_is_409_and_keeps_everything()
+    {
+        var free = new Category { ID = "c-" + Guid.NewGuid(), Name = "Trống" };
+        var used = new Category { ID = "c-" + Guid.NewGuid(), Name = "Đang dùng" };
+        Bed.Categories.Items[free.ID] = free;
+        Bed.Categories.Items[used.ID] = used;
+        Bed.Questions.Items["q-" + Guid.NewGuid()] = new Question { CategoryID = used.ID, Content = "?" };
+
+        var response = await client.SendAsync(AsStaff(HttpMethod.Post, "/api/v1/contacts/categories/bulk-delete",
+            new { ids = new[] { free.ID, used.ID } }));
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.True(Bed.Categories.Items.ContainsKey(free.ID));
+        Assert.True(Bed.Categories.Items.ContainsKey(used.ID));
+    }
+
+    [Fact]
+    public async Task Creating_a_category_without_name_is_400_not_500()
+    {
+        var response = await client.SendAsync(AsStaff(HttpMethod.Post, "/api/v1/contacts/categories/", new { name = " " }));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 }

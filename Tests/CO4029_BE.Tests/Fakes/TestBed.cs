@@ -15,11 +15,15 @@ public class TestBed
     public RecordingMailer Mailer { get; } = new();
     public FakeAuthGateway Auth { get; } = new();
     public MemoryCache Cache { get; } = new(new MemoryCacheOptions());
+    public InMemoryCategoryRepository Categories { get; } = new();
+    public InMemoryQuestionRepository Questions { get; } = new();
+    public InMemoryAnswerRepository Answers { get; } = new();
 
     public OtpService Otp => new(Otps, Mailer, Cache, Time);
     public FakeCurrentUserResolver CurrentUser => new(Users);
     public AccountService Account => new(Users, Otp, Auth, CurrentUser);
     public AuthService AuthService => new(Users, Otp, Auth, CurrentUser);
+    public QuestionService Support => new(Questions, Answers, Categories, Users, CurrentUser);
 
     /// <summary>Adds an Auth account and its profile row; returns the profile.</summary>
     public User AddUser(string email, string password = "secret123", bool active = true, string role = UserRoles.Customer)

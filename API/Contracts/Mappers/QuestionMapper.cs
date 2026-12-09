@@ -14,5 +14,7 @@ public static class QuestionMapper
         Email = question.Email,
         CategoryId = question.CategoryID,
         UserId = question.UserID,
+        Status = question.Status,
+        Note = question.Note,
     };
 }

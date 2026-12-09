@@ -6,6 +6,8 @@ Run `Database/Migrations/20260907_add_user_is_active.sql` in the Supabase SQL ed
 
 Run `Database/Migrations/20261007_building_coordinates_double_precision.sql` as well. It widens `building.latitude/longitude` from `real` (about 7 significant digits, so longitude kept only about 4 decimals and could be several metres off) to `double precision`, which matches the `double?` properties in the API. Existing values stay as they are, so re-pick buildings on the admin map to get full precision.
 
+Run `Database/Migrations/20261210_support_status_and_category_fields.sql` too. It adds `question.status` (`Pending`, `InProgress`, `Resolved`, default `Pending`) and `question.note`, and `category.description`, `category.display_order` (default 0) and `category.is_active` (default true). Every new `NOT NULL` column has a default, so existing questions and categories keep working. The admin portal's support pages need this migration and the new endpoints `PUT /contacts/questions/{id}/status` and `POST /contacts/categories/bulk-delete`.
+
 ## Bootstrap the first Admin
 
 The public registration API intentionally continues to create only `Customer` accounts. After creating the first account through the existing registration flow, promote that account from a trusted Supabase SQL session:

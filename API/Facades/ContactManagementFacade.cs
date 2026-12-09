@@ -30,6 +30,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -56,6 +60,10 @@ public class ContactManagementFacade: Controller
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -84,6 +92,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -111,6 +123,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -132,11 +148,46 @@ public class ContactManagementFacade: Controller
         {
             var token = await AccessToken.GetAccessToken(HttpContext);
             var result = await _questionService.DeleteCategory(categoryId, token);
-            return Ok(ApiResponse<bool>.Ok(result, message: "Xóa danh mục thành công"));
+            return Ok(ApiResponse<bool>.Ok(result, message: "Xóa thành công"));
         }
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
+        }
+    }
+
+    [HttpPost("categories/bulk-delete")]
+    public async Task<ActionResult<int>> DeleteCategories([FromBody] DeleteCategoriesRequest request)
+    {
+        try
+        {
+            var token = await AccessToken.GetAccessToken(HttpContext);
+            var result = await _questionService.DeleteCategories(request, token);
+            return Ok(ApiResponse<int>.Ok(result, message: "Xóa thành công"));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -165,6 +216,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -191,6 +246,10 @@ public class ContactManagementFacade: Controller
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -219,6 +278,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -245,6 +308,10 @@ public class ContactManagementFacade: Controller
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -273,6 +340,41 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
+        }
+    }
+
+    [HttpPut("questions/{questionId}/status")]
+    public async Task<ActionResult<QuestionReponse>> UpdateQuestionStatus(string questionId, [FromBody] UpdateQuestionStatusRequest request)
+    {
+        try
+        {
+            var token = await AccessToken.GetAccessToken(HttpContext);
+            var result = await _questionService.UpdateQuestionStatus(questionId, request, token);
+            return Ok(ApiResponse<QuestionReponse>.Ok(result, message: "Cập nhật trạng thái xử lý thành công"));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -299,6 +401,10 @@ public class ContactManagementFacade: Controller
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -356,6 +462,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -382,6 +492,10 @@ public class ContactManagementFacade: Controller
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -410,6 +524,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -436,6 +554,10 @@ public class ContactManagementFacade: Controller
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -464,6 +586,10 @@ public class ContactManagementFacade: Controller
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (UnauthorizedAccessException ex)
         {
             return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
@@ -490,6 +616,10 @@ public class ContactManagementFacade: Controller
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (UnauthorizedAccessException ex)
         {

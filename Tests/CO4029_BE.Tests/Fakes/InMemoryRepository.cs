@@ -98,3 +98,30 @@ public class InMemoryRoomRepository : InMemoryRepository<Room>, IRoomRepository
     public Task<IEnumerable<Room>> GetByFloorIdAsync(string floorId)
         => Task.FromResult<IEnumerable<Room>>(Items.Values.Where(r => r.FloorId == floorId).ToList());
 }
+
+public class InMemoryCategoryRepository : InMemoryRepository<Category>, ICategoryRepository
+{
+    public InMemoryCategoryRepository() : base(c => c.ID, (c, id) => c.ID = id) { }
+}
+
+public class InMemoryQuestionRepository : InMemoryRepository<Question>, IQuestionRepository
+{
+    public InMemoryQuestionRepository() : base(q => q.ID, (q, id) => q.ID = id) { }
+
+    public Task<IEnumerable<Question>> GetQuestionsByCategory(string categoryId)
+        => Task.FromResult<IEnumerable<Question>>(Items.Values.Where(q => q.CategoryID == categoryId).ToList());
+
+    public Task<IEnumerable<Question>> GetQuestionsByUser(string userId)
+        => Task.FromResult<IEnumerable<Question>>(Items.Values.Where(q => q.UserID == userId).ToList());
+}
+
+public class InMemoryAnswerRepository : InMemoryRepository<Answer>, IAnswerRepository
+{
+    public InMemoryAnswerRepository() : base(a => a.ID, (a, id) => a.ID = id) { }
+
+    public Task<IEnumerable<Answer>> GetAnswersByUser(string userId)
+        => Task.FromResult<IEnumerable<Answer>>(Items.Values.Where(a => a.UserID == userId).ToList());
+
+    public Task<IEnumerable<Answer>> GetAnswersByQuestion(string questionId)
+        => Task.FromResult<IEnumerable<Answer>>(Items.Values.Where(a => a.QuestionID == questionId).ToList());
+}

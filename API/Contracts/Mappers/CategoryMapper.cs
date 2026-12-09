@@ -9,5 +9,8 @@ public static class CategoryMapper
     {
         Id = category.ID,
         Name = category.Name,
+        Description = category.Description,
+        DisplayOrder = category.DisplayOrder,
+        IsActive = category.IsActive,
     };
 }

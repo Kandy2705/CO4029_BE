@@ -20,4 +20,8 @@ public class Question: BaseModel
     public string? CategoryID { get; set; }
     [Column("user_id")]
     public string? UserID { get; set; }
+    [Column("status")]
+    public string Status { get; set; } = QuestionStatuses.Pending;
+    [Column("note")]
+    public string? Note { get; set; }
 }
