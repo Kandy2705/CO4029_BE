@@ -15,6 +15,7 @@ namespace CO4029_BE.Application
             services.AddScoped<AuthService>();
             services.AddScoped<UserService>();
             services.AddScoped<AccountService>();
+            services.AddScoped<AvatarService>();
             services.AddScoped<OtpService>();
             services.AddScoped<HistoryService>();
             services.AddScoped<CampusService>();

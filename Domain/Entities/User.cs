@@ -26,4 +26,8 @@ public class User: BaseModel
     [Column("is_active")]
     public bool is_active { get; set; } = true;
 
+    // Profile picture inside the private "avatars" storage bucket; clients only ever get a signed link to it.
+    [Column("avatar_path")]
+    public string? avatar_path { get; set; }
+
 }

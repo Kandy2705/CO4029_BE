@@ -39,6 +39,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
                 services.RemoveAll<ICurrentUserResolver>();
                 services.RemoveAll<IOtpMailer>();
                 services.RemoveAll<TimeProvider>();
+                services.RemoveAll<IAvatarStorage>();
                 services.AddSingleton<IUserRepository>(Bed.Users);
                 services.AddSingleton<IOtpCodeRepository>(Bed.Otps);
                 services.AddSingleton<IBuildingRepository>(Buildings);
@@ -47,6 +48,7 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
                 services.AddSingleton<IAuthGateway>(Bed.Auth);
                 services.AddSingleton<IOtpMailer>(Bed.Mailer);
                 services.AddSingleton<TimeProvider>(Bed.Time);
+                services.AddSingleton<IAvatarStorage>(Bed.Avatars);
                 services.AddScoped<ICurrentUserResolver, FakeCurrentUserResolver>();
             });
         }

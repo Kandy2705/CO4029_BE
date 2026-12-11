@@ -14,14 +14,16 @@ public class UserManagementFacade : Controller
     private readonly UserService userService;
     private readonly AuthService authService;
     private readonly AccountService accountService;
+    private readonly AvatarService avatarService;
     private readonly ILogger<UserManagementFacade> logger;
 
     public UserManagementFacade(UserService userService, AuthService authService, AccountService accountService,
-        ILogger<UserManagementFacade> logger)
+        AvatarService avatarService, ILogger<UserManagementFacade> logger)
     {
         this.userService = userService;
         this.authService = authService;
         this.accountService = accountService;
+        this.avatarService = avatarService;
         this.logger = logger;
     }
 
@@ -59,11 +61,38 @@ public class UserManagementFacade : Controller
 
     [HttpGet("me")]
     public Task<ActionResult> GetMe()
-        => ExecuteWithToken(token => authService.GetMeAsync(token), "Lấy thông tin bản thân thành công");
+        => ExecuteWithToken(async token => await avatarService.WithAvatarUrlAsync(await authService.GetMeAsync(token)),
+            "Lấy thông tin bản thân thành công");
 
     [HttpPut("update-customer")]
     public Task<ActionResult> Update([FromBody] UpdateUserRequest request)
-        => ExecuteWithToken(token => userService.UpdateUserAsync(request, token), "Cập nhật người dùng thành công");
+        => ExecuteWithToken(async token => await avatarService.WithAvatarUrlAsync(await userService.UpdateUserAsync(request, token)),
+            "Cập nhật người dùng thành công");
+
+    // ---------- Profile picture ----------
+
+    /// <summary>Replaces the signed-in user's profile picture (multipart field "file": JPEG or PNG, at most 2 MB).</summary>
+    [HttpPut("avatar")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(AvatarService.MaxBytes + 64 * 1024)]
+    public Task<ActionResult> UploadAvatar(IFormFile? file)
+        => ExecuteWithToken(async token => await avatarService.UploadAsync(token, await ReadAvatarAsync(file)),
+            "Cập nhật ảnh đại diện thành công");
+
+    [HttpDelete("avatar")]
+    public Task<ActionResult> RemoveAvatar()
+        => ExecuteWithToken(token => avatarService.RemoveAsync(token), "Đã xóa ảnh đại diện");
+
+    private static async Task<byte[]?> ReadAvatarAsync(IFormFile? file)
+    {
+        if (file == null || file.Length == 0)
+            return null;
+        if (file.Length > AvatarService.MaxBytes)
+            throw new ArgumentException(AvatarService.TooLargeMessage);
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer);
+        return buffer.ToArray();
+    }
 
     // ---------- Password ----------
 

@@ -17,7 +17,8 @@ public static class UserMapper
             Birthday = user.birthday,
             Role = user.role,
             Gender = user.gender,
-            IsActive = user.is_active
+            IsActive = user.is_active,
+            AvatarPath = user.avatar_path
         };
     public static LoginResponse ToResponse(this Session session)
         => new LoginResponse

@@ -6,6 +6,8 @@ Run `Database/Migrations/20260907_add_user_is_active.sql` in the Supabase SQL ed
 
 Run `Database/Migrations/20261007_building_coordinates_double_precision.sql` as well. It widens `building.latitude/longitude` from `real` (about 7 significant digits, so longitude kept only about 4 decimals and could be several metres off) to `double precision`, which matches the `double?` properties in the API. Existing values stay as they are, so re-pick buildings on the admin map to get full precision.
 
+Run `Database/Migrations/20261210_add_user_avatar.sql` for profile pictures. It adds `user.avatar_path` (nullable) and creates the private Storage bucket `avatars` (2 MB, JPEG/PNG only). The bucket stays private: the API writes with the service-role key and returns signed links (valid one day) as `avatarUrl` in `GET /users/me`, `PUT /users/update-customer` and the avatar endpoints.
+
 ## Bootstrap the first Admin
 
 The public registration API intentionally continues to create only `Customer` accounts. After creating the first account through the existing registration flow, promote that account from a trusted Supabase SQL session:
@@ -56,6 +58,9 @@ the admin API. `GmailSender` and `GmailAppPassword` must be set for any OTP to b
 | `POST /api/v1/users/change-email` | Bearer | Change the email with that code |
 | `POST /api/v1/users/refresh-token` | – | Exchange a refresh token for a new session |
 | `GET /api/v1/campus/map` | Bearer | Buildings → floors → rooms for any active user |
+| `PUT /api/v1/users/update-customer` | Bearer | Name, phone, gender, birthday (only the fields sent change) |
+| `PUT /api/v1/users/avatar` | Bearer | Replace the profile picture: multipart field `file`, JPEG or PNG (checked by content), at most 2 MB |
+| `DELETE /api/v1/users/avatar` | Bearer | Remove the profile picture |
 
 OTP rules: 4 digits from a cryptographic RNG, valid 5 minutes, 60 s resend cooldown (HTTP 429 with
 `Retry-After`), single use, 5 wrong guesses invalidate the code.

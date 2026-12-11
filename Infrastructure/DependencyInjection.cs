@@ -41,6 +41,7 @@ namespace CO4029_BE.Infrastructure
             );
             services.AddHttpClient<IAuthGateway, SupabaseAuthGateway>();
             services.AddScoped<ICurrentUserResolver, SupabaseCurrentUserResolver>();
+            services.AddScoped<IAvatarStorage, CO4029_BE.Infrastructure.Storage.SupabaseAvatarStorage>();
             services.AddScoped<IUserRepository, UserRepository>();
             services.AddScoped<IOtpCodeRepository, OtpCodeRepository>();
             services.AddScoped<IHistoryRepository, HistoryRepository>();
