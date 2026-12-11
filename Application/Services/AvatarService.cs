@@ -85,6 +85,18 @@ public class AvatarService
         return response;
     }
 
+    /// <summary>
+    /// Fills <see cref="UserReponse.AvatarUrl"/> for every user on an admin page, signing the links in parallel
+    /// (a page holds at most 100 users).
+    /// </summary>
+    public async Task<PagedResponse<UserReponse>> WithAvatarUrlsAsync(PagedResponse<UserReponse> page)
+    {
+        var items = page.Items.ToList();
+        await Task.WhenAll(items.Select(WithAvatarUrlAsync));
+        page.Items = items;
+        return page;
+    }
+
     public sealed record ImageFormat(string ContentType, string Extension);
 
     /// <summary>JPEG (FF D8 FF) or PNG (89 50 4E 47 0D 0A 1A 0A) by magic number; null for anything else.</summary>

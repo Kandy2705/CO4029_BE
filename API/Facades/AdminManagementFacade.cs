@@ -14,17 +14,20 @@ public class AdminManagementFacade : Controller
     private readonly UserService _userService;
     private readonly HistoryService _historyService;
     private readonly DashboardService _dashboardService;
+    private readonly AvatarService _avatarService;
     private readonly ILogger<AdminManagementFacade> _logger;
 
     public AdminManagementFacade(
         UserService userService,
         HistoryService historyService,
         DashboardService dashboardService,
+        AvatarService avatarService,
         ILogger<AdminManagementFacade> logger)
     {
         _userService = userService;
         _historyService = historyService;
         _dashboardService = dashboardService;
+        _avatarService = avatarService;
         _logger = logger;
     }
 
@@ -43,8 +46,8 @@ public class AdminManagementFacade : Controller
         try
         {
             var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await _userService.GetUsersForAdminAsync(
-                token, page, pageSize, search, role, isActive);
+            var result = await _avatarService.WithAvatarUrlsAsync(await _userService.GetUsersForAdminAsync(
+                token, page, pageSize, search, role, isActive));
             return Ok(ApiResponse<PagedResponse<UserReponse>>.Ok(result));
         }
         catch (Exception ex)
@@ -63,7 +66,7 @@ public class AdminManagementFacade : Controller
         try
         {
             var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await _userService.GetUserForAdminAsync(token, userId);
+            var result = await _avatarService.WithAvatarUrlAsync(await _userService.GetUserForAdminAsync(token, userId));
             return Ok(ApiResponse<UserReponse>.Ok(result));
         }
         catch (Exception ex)
@@ -85,7 +88,7 @@ public class AdminManagementFacade : Controller
         try
         {
             var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await _userService.UpdateUserForAdminAsync(token, userId, request);
+            var result = await _avatarService.WithAvatarUrlAsync(await _userService.UpdateUserForAdminAsync(token, userId, request));
             return Ok(ApiResponse<UserReponse>.Ok(result, "Cập nhật người dùng thành công"));
         }
         catch (Exception ex)
@@ -107,7 +110,7 @@ public class AdminManagementFacade : Controller
         try
         {
             var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await _userService.UpdateUserStatusForAdminAsync(token, userId, request);
+            var result = await _avatarService.WithAvatarUrlAsync(await _userService.UpdateUserStatusForAdminAsync(token, userId, request));
             return Ok(ApiResponse<UserReponse>.Ok(result, "Cập nhật trạng thái người dùng thành công"));
         }
         catch (Exception ex)

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using CO4029_BE.API.Contracts.Mappers;
+using CO4029_BE.API.Contracts.Responses;
 using CO4029_BE.Application.Services;
 using CO4029_BE.Tests.Fakes;
 
@@ -108,6 +110,38 @@ public class AvatarServiceTests
             CO4029_BE.API.Contracts.Mappers.UserMapper.ToResponse(bed.Users.Items[user.id!]));
 
         Assert.Null(response.AvatarUrl);
+    }
+
+    [Fact]
+    public async Task WithAvatarUrls_SignsEveryUserOnTheAdminPage_AndLeavesOthersEmpty()
+    {
+        var bed = new TestBed();
+        var withPicture = bed.AddUser("a@example.com");
+        var without = bed.AddUser("b@example.com");
+        await bed.Avatar.UploadAsync(TestBed.TokenFor(withPicture), Jpeg);
+        var path = bed.Users.Items[withPicture.id!].avatar_path!;
+
+        var page = PagedResponse<UserReponse>.Create(
+            bed.Users.Items.Values.Select(user => user.ToResponse()), 1, 20, 2);
+        var result = await bed.Avatar.WithAvatarUrlsAsync(page);
+
+        var items = result.Items.ToList();
+        Assert.Equal("signed:" + path, items.Single(u => u.Id == withPicture.id).AvatarUrl);
+        Assert.Null(items.Single(u => u.Id == without.id).AvatarUrl);
+    }
+
+    [Fact]
+    public async Task WithAvatarUrls_WhenStorageFails_StillReturnsThePage()
+    {
+        var bed = new TestBed();
+        var user = bed.AddUser("a@example.com");
+        await bed.Avatar.UploadAsync(TestBed.TokenFor(user), Jpeg);
+        bed.Avatars.FailSigning = true;
+
+        var page = PagedResponse<UserReponse>.Create(new[] { bed.Users.Items[user.id!].ToResponse() }, 1, 20, 1);
+        var result = await bed.Avatar.WithAvatarUrlsAsync(page);
+
+        Assert.Null(Assert.Single(result.Items).AvatarUrl);
     }
 }
 
