@@ -1,11 +1,10 @@
-﻿using CO4029_BE.Infrastructure.Repository;
+﻿using CO4029_BE.Application.Abstractions;
+using CO4029_BE.Infrastructure.Repository;
 using CO4029_BE.API.Contracts.Mappers;
 using CO4029_BE.API.Contracts.Requests;
 using CO4029_BE.API.Contracts.Responses;
 using CO4029_BE.Domain.Entities;
 using CO4029_BE.Utils;
-using Microsoft.IdentityModel.Tokens;
-using Supabase;
 
 namespace CO4029_BE.Application.Services;
 
@@ -15,34 +14,38 @@ public class QuestionService
     private readonly IAnswerRepository _answerRepository;
     private readonly ICategoryRepository _categoryRepository;
     private readonly IUserRepository _userRepository;
-    private readonly Client supabaseClient;
+    private readonly ICurrentUserResolver _currentUser;
 
     public QuestionService(IQuestionRepository questionRepository
         , IAnswerRepository answerRepository
         , ICategoryRepository categoryRepository
         , IUserRepository userRepository
-        , Client supabaseClient)
+        , ICurrentUserResolver currentUser)
     {
         _questionRepository = questionRepository;
         _answerRepository = answerRepository;
         _categoryRepository = categoryRepository;
         _userRepository = userRepository;
-        this.supabaseClient = supabaseClient;
+        _currentUser = currentUser;
     }
 
     public async Task<CategoryReponse> CreateCategory(CreateCategoryRequest categoryRequest, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
         }
         if (string.IsNullOrWhiteSpace(categoryRequest.Name))
             throw new ArgumentException("Tên danh mục là bắt buộc.");
+        ValidateDisplayOrder(categoryRequest.DisplayOrder);
 
         Category category = new Category
         {
-            Name = categoryRequest.Name,
+            Name = categoryRequest.Name.Trim(),
+            Description = EmptyToNull(categoryRequest.Description),
+            DisplayOrder = categoryRequest.DisplayOrder ?? 0,
+            IsActive = categoryRequest.IsActive ?? true,
         };
         var reponse = await _categoryRepository.CreateAsync(category);
         return reponse.ToReponse();
@@ -50,18 +53,21 @@ public class QuestionService
 
     public async Task<IEnumerable<CategoryReponse>> GetCategories(string accessToken)
     {
-        var  user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var  user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
         }
         var reponse = await _categoryRepository.GetAllAsync();
-        return reponse.Select(category => category.ToReponse());
+        return reponse
+            .OrderBy(category => category.DisplayOrder)
+            .ThenBy(category => category.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(category => category.ToReponse());
     }
 
     public async Task<CategoryReponse> GetCategory(string categoryId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -77,7 +83,7 @@ public class QuestionService
                                                     , string categoryId
                                                     , string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -88,34 +94,78 @@ public class QuestionService
         {
             throw new KeyNotFoundException("Không tìm thấy danh mục này");
         }
+        ValidateDisplayOrder(categoryRequest.DisplayOrder);
         if (!string.IsNullOrWhiteSpace(categoryRequest.Name))
         {
-            existingCategory.Name = categoryRequest.Name;
+            existingCategory.Name = categoryRequest.Name.Trim();
         }
+        if (categoryRequest.Description != null) existingCategory.Description = EmptyToNull(categoryRequest.Description);
+        if (categoryRequest.DisplayOrder.HasValue) existingCategory.DisplayOrder = categoryRequest.DisplayOrder.Value;
+        if (categoryRequest.IsActive.HasValue) existingCategory.IsActive = categoryRequest.IsActive.Value;
         await _categoryRepository.UpdateAsync(categoryId, existingCategory);
         return existingCategory.ToReponse();
     }
 
     public async Task<bool> DeleteCategory(string categoryId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        await DeleteCategories(new DeleteCategoriesRequest { Ids = new List<string> { categoryId } }, accessToken);
+        return true;
+    }
+
+    /// <summary>
+    /// Deletes one or more categories. Every id must exist and no question may still use it;
+    /// otherwise nothing is deleted (404 / 409), so the admin never ends up with a half-done delete.
+    /// </summary>
+    public async Task<int> DeleteCategories(DeleteCategoriesRequest request, string accessToken)
+    {
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
         }
-        var existingCategory = await _categoryRepository.GetByIdAsync(categoryId);
-        if (existingCategory == null)
+        var ids = (request.Ids ?? new List<string>())
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct()
+            .ToList();
+        if (ids.Count == 0)
+            throw new ArgumentException("Cần chọn ít nhất một danh mục để xóa.");
+
+        var categories = new List<Category>();
+        foreach (var id in ids)
         {
-            throw new KeyNotFoundException($"Không tìm thấy câu hỏi với ID: {categoryId}");
+            var category = await _categoryRepository.GetByIdAsync(id);
+            if (category == null)
+                throw new KeyNotFoundException($"Không tìm thấy danh mục với ID: {id}");
+            categories.Add(category);
         }
-        await _categoryRepository.DeleteAsync(categoryId);
-        return true;
+
+        var inUse = new List<string>();
+        foreach (var category in categories)
+        {
+            var count = (await _questionRepository.GetQuestionsByCategory(category.ID!)).Count();
+            if (count > 0) inUse.Add($"{category.Name} ({count} câu hỏi)");
+        }
+        if (inUse.Count > 0)
+            throw new InvalidOperationException(
+                "Không thể xóa vì danh mục đang được câu hỏi sử dụng: " + string.Join(", ", inUse) + ".");
+
+        foreach (var category in categories)
+            await _categoryRepository.DeleteAsync(category.ID!);
+        return categories.Count;
     }
 
     public async Task<QuestionReponse> CreateQuestion(CreateQuestionRequest questionRequest
                                                     , string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
+        if (!string.IsNullOrWhiteSpace(questionRequest.CategoryId))
+        {
+            var category = await _categoryRepository.GetByIdAsync(questionRequest.CategoryId);
+            if (category == null)
+                throw new KeyNotFoundException("Không tìm thấy danh mục này");
+            if (!category.IsActive)
+                throw new InvalidOperationException("Danh mục này đã ngừng sử dụng, hãy chọn danh mục khác.");
+        }
 
         Question newQuestion = new Question
         {
@@ -124,7 +174,8 @@ public class QuestionService
             Name = questionRequest.Name,
             CreateDate = questionRequest.CreateDate,
             CategoryID = questionRequest.CategoryId,
-            UserID = user.id
+            UserID = user.id,
+            Status = QuestionStatuses.Pending
         };
         var reponse =  await _questionRepository.CreateAsync(newQuestion);
         return reponse.ToReponse();
@@ -132,7 +183,7 @@ public class QuestionService
 
     public async Task<IEnumerable<QuestionReponse>> GetQuestions(string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -144,7 +195,7 @@ public class QuestionService
 
     public async Task<QuestionReponse> GetQuestion(string questionId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -158,7 +209,7 @@ public class QuestionService
 
     public async Task<IEnumerable<QuestionReponse>> GetQuestionsByCategory(string categoryId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -172,7 +223,7 @@ public class QuestionService
         , string questionId
         , string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -197,9 +248,35 @@ public class QuestionService
         return existingQuestion.ToReponse();
     }
 
+    /// <summary>Support staff record how far a question has been handled, plus an internal note.</summary>
+    public async Task<QuestionReponse> UpdateQuestionStatus(string questionId
+        , UpdateQuestionStatusRequest request
+        , string accessToken)
+    {
+        var user = await _currentUser.ResolveAsync(accessToken);
+        if (!AuthorizeHelper.AuthorizeForEmployee(user))
+        {
+            throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
+        }
+        if (!QuestionStatuses.IsValid(request.Status))
+            throw new ArgumentException("Trạng thái không hợp lệ. Giá trị hợp lệ: " + string.Join(", ", QuestionStatuses.All) + ".");
+        if (request.Note is { Length: > 2000 })
+            throw new ArgumentException("Ghi chú tối đa 2000 ký tự.");
+
+        var existingQuestion = await _questionRepository.GetByIdAsync(questionId);
+        if (existingQuestion == null)
+        {
+            throw new KeyNotFoundException($"Không tìm thấy câu hỏi với ID: {questionId}");
+        }
+        existingQuestion.Status = request.Status!;
+        if (request.Note != null) existingQuestion.Note = EmptyToNull(request.Note);
+        await _questionRepository.UpdateAsync(questionId, existingQuestion);
+        return existingQuestion.ToReponse();
+    }
+
     public async Task<bool> DeleteQuestion(string questionId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -215,7 +292,7 @@ public class QuestionService
 
     public async Task<AnswerReponse> CreateAnswer(CreateAnswerRequest answerRequest, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -234,7 +311,7 @@ public class QuestionService
 
     public async Task<IEnumerable<AnswerReponse>> GetAnswers(string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -246,7 +323,7 @@ public class QuestionService
 
     public async Task<AnswerReponse> GetAnswer(string answerId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -262,7 +339,7 @@ public class QuestionService
 
     public async Task<IEnumerable<AnswerReponse>> GetAnswersByUser(string userId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -281,7 +358,7 @@ public class QuestionService
         string questionId,
         string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -299,7 +376,7 @@ public class QuestionService
 
     public async Task<AnswerReponse> UpdateAnswer(CreateAnswerRequest answerRequest, string answerId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -322,7 +399,7 @@ public class QuestionService
 
     public async Task<bool> DeleteAnswer(string answerId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, _userRepository);
+        var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -335,4 +412,13 @@ public class QuestionService
         await _answerRepository.DeleteAsync(answerId);
         return true;
     }
+
+    private static void ValidateDisplayOrder(int? displayOrder)
+    {
+        if (displayOrder is < 0)
+            throw new ArgumentException("Thứ tự hiển thị phải là số không âm.");
+    }
+
+    private static string? EmptyToNull(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

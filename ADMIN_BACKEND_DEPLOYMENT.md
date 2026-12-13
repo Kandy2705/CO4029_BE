@@ -10,6 +10,8 @@ Run `Database/Migrations/20261210_add_user_avatar.sql` for profile pictures. It 
 
 Run `Database/Migrations/20261213_add_campus_and_entrances.sql` **before** deploying the multi-campus API: building reads and writes now use `building.campus_id` and the `campus` table, so the old schema makes them fail. It creates `campus` (each with its own ENU origin) and `building_entrance`, adds `building.campus_id`, puts every existing building on the seeded campus `campus-ly-thuong-kiet`, and turns each building's lat/lon into its primary entrance "Cổng chính". It is idempotent.
 
+Run `Database/Migrations/20261210_support_status_and_category_fields.sql` too. It adds `question.status` (`Pending`, `InProgress`, `Resolved`, default `Pending`) and `question.note`, and `category.description`, `category.display_order` (default 0) and `category.is_active` (default true). Every new `NOT NULL` column has a default, so existing questions and categories keep working. The admin portal's support pages need this migration and the new endpoints `PUT /contacts/questions/{id}/status` and `POST /contacts/categories/bulk-delete`.
+
 ## Bootstrap the first Admin
 
 The public registration API intentionally continues to create only `Customer` accounts. After creating the first account through the existing registration flow, promote that account from a trusted Supabase SQL session:

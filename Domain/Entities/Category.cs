@@ -10,4 +10,10 @@ public class Category: BaseModel
     public string? ID { get; set; }
     [Column("name")]
     public string Name { get; set; } = default!;
+    [Column("description")]
+    public string? Description { get; set; }
+    [Column("display_order")]
+    public int DisplayOrder { get; set; }
+    [Column("is_active")]
+    public bool IsActive { get; set; } = true;
 }

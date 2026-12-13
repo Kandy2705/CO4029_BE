@@ -182,7 +182,27 @@ public class ExampleSchemaFilter: ISchemaFilter
         {
             schema.Example = new OpenApiObject
             {
-                { "name", new OpenApiString("Thủ tục hành chính") }
+                { "name", new OpenApiString("Thủ tục hành chính") },
+                { "description", new OpenApiString("Giấy tờ, đăng ký, xác nhận sinh viên") },
+                { "displayOrder", new OpenApiInteger(1) },
+                { "isActive", new OpenApiBoolean(true) }
+            };
+        }
+
+        if (context.Type == typeof(DeleteCategoriesRequest))
+        {
+            schema.Example = new OpenApiObject
+            {
+                { "ids", new OpenApiArray { new OpenApiString("cat-789-xyz"), new OpenApiString("cat-790-abc") } }
+            };
+        }
+
+        if (context.Type == typeof(UpdateQuestionStatusRequest))
+        {
+            schema.Example = new OpenApiObject
+            {
+                { "status", new OpenApiString("InProgress") },
+                { "note", new OpenApiString("Đã chuyển phòng Đào tạo, chờ phản hồi.") }
             };
         }
 
@@ -191,7 +211,10 @@ public class ExampleSchemaFilter: ISchemaFilter
             schema.Example = new OpenApiObject
             {
                 { "id", new OpenApiString("cat-789-xyz") },
-                { "name", new OpenApiString("Thủ tục hành chính") }
+                { "name", new OpenApiString("Thủ tục hành chính") },
+                { "description", new OpenApiString("Giấy tờ, đăng ký, xác nhận sinh viên") },
+                { "displayOrder", new OpenApiInteger(1) },
+                { "isActive", new OpenApiBoolean(true) }
             };
         }
         
@@ -218,7 +241,9 @@ public class ExampleSchemaFilter: ISchemaFilter
                 { "name", new OpenApiString("Nguyễn Văn A") },
                 { "createDate", new OpenApiString("2026-03-23T15:00:00Z") },
                 { "categoryId", new OpenApiString("cat-789-xyz") },
-                { "userId", new OpenApiString("user-123-abc") }
+                { "userId", new OpenApiString("user-123-abc") },
+                { "status", new OpenApiString("InProgress") },
+                { "note", new OpenApiString("Đã chuyển phòng Đào tạo, chờ phản hồi.") }
             };
         }
         
