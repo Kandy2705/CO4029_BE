@@ -8,6 +8,8 @@ Run `Database/Migrations/20261007_building_coordinates_double_precision.sql` as 
 
 Run `Database/Migrations/20261210_add_user_avatar.sql` for profile pictures. It adds `user.avatar_path` (nullable) and creates the private Storage bucket `avatars` (2 MB, JPEG/PNG only). The bucket stays private: the API writes with the service-role key and returns signed links (valid one day) as `avatarUrl` in `GET /users/me`, `PUT /users/update-customer` and the avatar endpoints.
 
+Run `Database/Migrations/20261213_add_campus_and_entrances.sql` **before** deploying the multi-campus API: building reads and writes now use `building.campus_id` and the `campus` table, so the old schema makes them fail. It creates `campus` (each with its own ENU origin) and `building_entrance`, adds `building.campus_id`, puts every existing building on the seeded campus `campus-ly-thuong-kiet`, and turns each building's lat/lon into its primary entrance "Cổng chính". It is idempotent.
+
 ## Bootstrap the first Admin
 
 The public registration API intentionally continues to create only `Customer` accounts. After creating the first account through the existing registration flow, promote that account from a trusted Supabase SQL session:

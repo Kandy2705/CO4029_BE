@@ -7,4 +7,6 @@ public class BuildingReponse
     public string? Content { get; set; }
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
+    public string? CampusId { get; set; }
+    public string? CampusName { get; set; }
 }

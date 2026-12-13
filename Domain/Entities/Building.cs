@@ -18,4 +18,6 @@ public class Building: BaseModel
     public double? Longitude { get; set; }
     [Column("user_id")]
     public string? UserId { get; set; }
+    [Column("campus_id")]
+    public string? CampusId { get; set; }
 }

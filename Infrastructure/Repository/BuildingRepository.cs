@@ -6,6 +6,7 @@ namespace CO4029_BE.Infrastructure.Repository
     public interface IBuildingRepository : IRepository<Building>
     {
         Task<IEnumerable<Building>> GetBuildingsByUserId(string userID);
+        Task<IEnumerable<Building>> GetByCampusIdAsync(string campusId);
     }
     public class BuildingRepository: Repository<Building>, IBuildingRepository
     {
@@ -20,6 +21,14 @@ namespace CO4029_BE.Infrastructure.Repository
                 .Where(building => building.UserId == userID)
                 .Get();
             return reponse.Models;
+        }
+
+        public async Task<IEnumerable<Building>> GetByCampusIdAsync(string campusId)
+        {
+            var response = await Table
+                .Where(building => building.CampusId == campusId)
+                .Get();
+            return response.Models;
         }
     }
 }

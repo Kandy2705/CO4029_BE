@@ -81,6 +81,22 @@ public class InMemoryBuildingRepository : InMemoryRepository<Building>, IBuildin
 
     public Task<IEnumerable<Building>> GetBuildingsByUserId(string userID)
         => Task.FromResult<IEnumerable<Building>>(Items.Values.Where(b => b.UserId == userID).ToList());
+
+    public Task<IEnumerable<Building>> GetByCampusIdAsync(string campusId)
+        => Task.FromResult<IEnumerable<Building>>(Items.Values.Where(b => b.CampusId == campusId).ToList());
+}
+
+public class InMemoryCampusRepository : InMemoryRepository<Campus>, ICampusRepository
+{
+    public InMemoryCampusRepository() : base(c => c.Id, (c, id) => c.Id = id) { }
+}
+
+public class InMemoryBuildingEntranceRepository : InMemoryRepository<BuildingEntrance>, IBuildingEntranceRepository
+{
+    public InMemoryBuildingEntranceRepository() : base(e => e.Id, (e, id) => e.Id = id) { }
+
+    public Task<IEnumerable<BuildingEntrance>> GetByBuildingIdAsync(string buildingId)
+        => Task.FromResult<IEnumerable<BuildingEntrance>>(Items.Values.Where(e => e.BuildingId == buildingId).ToList());
 }
 
 public class InMemoryFloorRepository : InMemoryRepository<Floor>, IFloorRepository

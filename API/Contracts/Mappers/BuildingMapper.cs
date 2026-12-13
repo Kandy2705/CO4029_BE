@@ -5,12 +5,14 @@ namespace CO4029_BE.API.Contracts.Mappers;
 
 public static class BuildingMapper
 {
-    public static BuildingReponse ToReponse(this Building building) => new BuildingReponse
+    public static BuildingReponse ToReponse(this Building building, string? campusName = null) => new BuildingReponse
     {
         Id = building.ID,
         Name = building.Name,
         Content = building.Content,
         Latitude = building.Latitude,
         Longitude = building.Longitude,
+        CampusId = building.CampusId,
+        CampusName = campusName,
     };
 }

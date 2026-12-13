@@ -81,6 +81,10 @@ public class CampusManagementFacade : Controller
             var result = await campusService.CreateBuilding(request, token);
             return Ok(ApiResponse<BuildingReponse>.Ok(result, message: "Tạo tòa nhà thành công"));
         }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
+        }
         catch (InvalidOperationException ex)
         {
             return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
@@ -107,6 +111,10 @@ public class CampusManagementFacade : Controller
             var token = await AccessToken.GetAccessToken(HttpContext);
             var result = await campusService.UpdateBuilding(request, token, buildingId);
             return Ok(ApiResponse<BuildingReponse>.Ok(result, message: "Thay đổi thông tin tòa nhà thành công"));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
         }
         catch (InvalidOperationException ex)
         {

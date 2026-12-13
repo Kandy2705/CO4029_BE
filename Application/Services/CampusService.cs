@@ -2,30 +2,59 @@ using CO4029_BE.Infrastructure.Repository;
 using CO4029_BE.API.Contracts.Mappers;
 using CO4029_BE.API.Contracts.Requests;
 using CO4029_BE.API.Contracts.Responses;
+using CO4029_BE.Application.Abstractions;
 using CO4029_BE.Domain.Entities;
 using CO4029_BE.Utils;
-using Supabase;
 
 namespace CO4029_BE.Application.Services;
 
 public class CampusService
 {
     private readonly IBuildingRepository buildingRepository;
-    private readonly IUserRepository userRepository;
-    private readonly Client supabaseClient;
+    private readonly ICampusRepository campusRepository;
+    private readonly ICurrentUserResolver currentUser;
 
     public CampusService(IBuildingRepository buildingRepository,
-                         IUserRepository userRepository,
-                         Client supabaseClient)
+                         ICampusRepository campusRepository,
+                         ICurrentUserResolver currentUser)
     {
         this.buildingRepository = buildingRepository;
-        this.userRepository = userRepository;
-        this.supabaseClient = supabaseClient;
+        this.campusRepository = campusRepository;
+        this.currentUser = currentUser;
+    }
+
+    private async Task<Dictionary<string, string?>> CampusNames()
+    {
+        var campuses = await campusRepository.GetAllAsync();
+        return campuses
+            .Where(campus => campus.Id != null)
+            .ToDictionary(campus => campus.Id!, campus => campus.Name);
+    }
+
+    private async Task<BuildingReponse> ToReponseWithCampus(Building building)
+    {
+        if (string.IsNullOrEmpty(building.CampusId))
+            return building.ToReponse();
+        var campus = await campusRepository.GetByIdAsync(building.CampusId);
+        return building.ToReponse(campus?.Name);
+    }
+
+    /// <summary>Null keeps <paramref name="current"/>, blank detaches, anything else must be an existing campus.</summary>
+    private async Task<string?> ResolveCampusId(string? requested, string? current)
+    {
+        if (requested == null)
+            return current;
+        if (string.IsNullOrWhiteSpace(requested))
+            return null;
+        var campusId = requested.Trim();
+        if (await campusRepository.GetByIdAsync(campusId) == null)
+            throw new ArgumentException("Không tồn tại cơ sở (campusId)");
+        return campusId;
     }
 
     public async Task<IEnumerable<BuildingReponse>> GetAllBuildings(string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, userRepository);
+        var user = await currentUser.ResolveAsync(accessToken);
 
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
@@ -33,12 +62,13 @@ public class CampusService
         }
 
         var buildings = await buildingRepository.GetAllAsync();
-        return buildings.Select(building => building.ToReponse());
+        var campusNames = await CampusNames();
+        return buildings.Select(building => building.ToReponse(CampusName(campusNames, building)));
     }
 
     public async Task<BuildingReponse> GetBuildingById(string buildingId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, userRepository);
+        var user = await currentUser.ResolveAsync(accessToken);
 
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
@@ -48,12 +78,12 @@ public class CampusService
         var building = await buildingRepository.GetByIdAsync(buildingId);
         if (building == null)
             throw new KeyNotFoundException("Không tồn tại building");
-        return building.ToReponse();
+        return await ToReponseWithCampus(building);
     }
 
     public async Task<BuildingReponse> CreateBuilding(CreateBuildingRequest request, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, userRepository);
+        var user = await currentUser.ResolveAsync(accessToken);
 
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
@@ -66,29 +96,30 @@ public class CampusService
             Content = request.Content,
             Latitude = request.Latitude,
             Longitude = request.Longitude,
-            UserId = user.id
+            UserId = user.id,
+            CampusId = await ResolveCampusId(request.CampusId, null)
         };
         
         var reponse = await buildingRepository.CreateAsync(building);
-        return reponse.ToReponse();
+        return await ToReponseWithCampus(reponse);
     }
 
     public async Task<IEnumerable<BuildingReponse>> GetBuildingsByUserId(string accessToken, string UserID)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, userRepository);
+        var user = await currentUser.ResolveAsync(accessToken);
 
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
         }
         var buildings = await buildingRepository.GetBuildingsByUserId(UserID);
-        
-        return buildings.Select(building => building.ToReponse());
+        var campusNames = await CampusNames();
+        return buildings.Select(building => building.ToReponse(CampusName(campusNames, building)));
     }
 
     public async Task<BuildingReponse> UpdateBuilding(UpdateBuildingRequest request, string accessToken, string buildingId)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, userRepository);
+        var user = await currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -103,17 +134,18 @@ public class CampusService
             Content = request.Content ?? oldBuilding.Content,
             Latitude = request.Latitude ?? oldBuilding.Latitude,
             Longitude = request.Longitude ?? oldBuilding.Longitude,
-            UserId = user.id
+            UserId = user.id,
+            CampusId = await ResolveCampusId(request.CampusId, oldBuilding.CampusId)
         };
         
         await buildingRepository.UpdateAsync(buildingId, updateModel);
 
-        return updateModel.ToReponse();
+        return await ToReponseWithCampus(updateModel);
     }
 
     public async Task<bool> DeleteBuilding(string buildingId, string accessToken)
     {
-        var user = await AccessToken.GetUser(accessToken, supabaseClient, userRepository);
+        var user = await currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
@@ -129,4 +161,7 @@ public class CampusService
         
         return true;
     }
+
+    private static string? CampusName(Dictionary<string, string?> campusNames, Building building) =>
+        building.CampusId != null && campusNames.TryGetValue(building.CampusId, out var name) ? name : null;
 }

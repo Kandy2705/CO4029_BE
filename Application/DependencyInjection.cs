@@ -21,6 +21,8 @@ namespace CO4029_BE.Application
             services.AddScoped<CampusService>();
             services.AddScoped<CampusLocationService>();
             services.AddScoped<CampusMapService>();
+            services.AddScoped<CampusSiteService>();
+            services.AddScoped<BuildingEntranceService>();
             services.AddScoped<ChatboxService>();
             services.AddScoped<QuestionService>();
             services.AddScoped<DashboardService>();

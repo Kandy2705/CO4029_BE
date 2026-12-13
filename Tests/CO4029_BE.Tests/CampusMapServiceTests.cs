@@ -11,8 +11,10 @@ public class CampusMapServiceTests
     private readonly InMemoryBuildingRepository buildings = new();
     private readonly InMemoryFloorRepository floors = new();
     private readonly InMemoryRoomRepository rooms = new();
+    private readonly InMemoryCampusRepository campuses = new();
+    private readonly InMemoryBuildingEntranceRepository entrances = new();
 
-    private CampusMapService Service => new(buildings, floors, rooms, bed.CurrentUser, bed.Time);
+    private CampusMapService Service => new(buildings, floors, rooms, campuses, entrances, bed.CurrentUser, bed.Time);
 
     [Fact]
     public async Task Customer_gets_buildings_with_sorted_floors_and_rooms()
@@ -38,6 +40,32 @@ public class CampusMapServiceTests
         Assert.Empty(b9.Floors[1].Rooms);
         Assert.Empty(map.Buildings[0].Floors);
         Assert.Equal(bed.Time.GetUtcNow().UtcDateTime, map.GeneratedAt);
+    }
+
+    [Fact]
+    public async Task Map_includes_campuses_and_ordered_entrances()
+    {
+        var token = TestBed.TokenFor(bed.AddUser("app@hcmut.edu.vn"));
+        await campuses.CreateAsync(new Campus { Id = "lt", Name = "Lý Thường Kiệt", OriginLatitude = 10.7734854, OriginLongitude = 106.6590233, RadiusMeters = 1000 });
+        await campuses.CreateAsync(new Campus { Id = "dan", Name = "Dĩ An", OriginLatitude = 10.88, OriginLongitude = 106.80, OriginAltitude = 12, RadiusMeters = 1500 });
+        await buildings.CreateAsync(new Building { ID = "b1", Name = "B1", CampusId = "lt", Latitude = 10.77, Longitude = 106.65 });
+        await buildings.CreateAsync(new Building { ID = "b2", Name = "B2", CampusId = "lt" });
+        await entrances.CreateAsync(new BuildingEntrance { Id = "e2", BuildingId = "b1", Name = "Cổng sau", Latitude = 1, Longitude = 2, SortOrder = 1 });
+        await entrances.CreateAsync(new BuildingEntrance { Id = "e1", BuildingId = "b1", Name = "Cổng chính", Latitude = 3, Longitude = 4, IsPrimary = true });
+
+        var map = await Service.GetMapAsync(token);
+
+        Assert.Equal(new[] { "Dĩ An", "Lý Thường Kiệt" }, map.Campuses.Select(c => c.Name));
+        Assert.Equal(12, map.Campuses[0].OriginAltitude);
+        Assert.Equal(0, map.Campuses[0].BuildingCount);
+        Assert.Equal(2, map.Campuses[1].BuildingCount);
+        Assert.Equal(10.7734854, map.Campuses[1].OriginLatitude);
+        var b1 = map.Buildings.Single(b => b.Id == "b1");
+        Assert.Equal("lt", b1.CampusId);
+        Assert.Equal(new[] { "e1", "e2" }, b1.Entrances.Select(e => e.Id));
+        Assert.True(b1.Entrances[0].IsPrimary);
+        Assert.Equal("b1", b1.Entrances[0].BuildingId);
+        Assert.Empty(map.Buildings.Single(b => b.Id == "b2").Entrances);
     }
 
     [Fact]

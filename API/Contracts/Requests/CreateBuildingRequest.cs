@@ -7,4 +7,6 @@ public class CreateBuildingRequest
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
     public string? UserId { get; set; }
+    /// <summary>Optional; must name an existing campus.</summary>
+    public string? CampusId { get; set; }
 }

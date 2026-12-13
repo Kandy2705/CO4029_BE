@@ -22,6 +22,8 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         public InMemoryBuildingRepository Buildings { get; } = new();
         public InMemoryFloorRepository Floors { get; } = new();
         public InMemoryRoomRepository Rooms { get; } = new();
+        public InMemoryCampusRepository Campuses { get; } = new();
+        public InMemoryBuildingEntranceRepository Entrances { get; } = new();
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -35,6 +37,8 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
                 services.RemoveAll<IBuildingRepository>();
                 services.RemoveAll<IFloorRepository>();
                 services.RemoveAll<IRoomRepository>();
+                services.RemoveAll<ICampusRepository>();
+                services.RemoveAll<IBuildingEntranceRepository>();
                 services.RemoveAll<IAuthGateway>();
                 services.RemoveAll<ICurrentUserResolver>();
                 services.RemoveAll<IOtpMailer>();
@@ -45,6 +49,8 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
                 services.AddSingleton<IBuildingRepository>(Buildings);
                 services.AddSingleton<IFloorRepository>(Floors);
                 services.AddSingleton<IRoomRepository>(Rooms);
+                services.AddSingleton<ICampusRepository>(Campuses);
+                services.AddSingleton<IBuildingEntranceRepository>(Entrances);
                 services.AddSingleton<IAuthGateway>(Bed.Auth);
                 services.AddSingleton<IOtpMailer>(Bed.Mailer);
                 services.AddSingleton<TimeProvider>(Bed.Time);
@@ -188,6 +194,71 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains((await Body(response)).GetProperty("data").GetProperty("buildings").EnumerateArray(),
             b => b.GetProperty("name").GetString() == "B9");
+    }
+
+    private async Task<HttpResponseMessage> Send(HttpMethod method, string url, string token, object? body = null)
+    {
+        using var request = new HttpRequestMessage(method, url);
+        if (body != null)
+            request.Content = JsonContent.Create(body);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return await client.SendAsync(request);
+    }
+
+    [Fact]
+    public async Task Campus_and_entrance_endpoints_use_the_agreed_contract()
+    {
+        var staff = TestBed.TokenFor(Bed.AddUser(Unique("staff"), role: CO4029_BE.Domain.Constants.UserRoles.Employee));
+        var name = "Cơ sở " + Guid.NewGuid();
+
+        var bad = await Send(HttpMethod.Post, "/api/v1/campuses", staff, new { name, originLatitude = 95, originLongitude = 106.8 });
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+
+        var created = await Send(HttpMethod.Post, "/api/v1/campuses", staff, new { name, originLatitude = 10.88, originLongitude = 106.8 });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        var campus = (await Body(created)).GetProperty("data");
+        var campusId = campus.GetProperty("id").GetString();
+        foreach (var field in new[] { "name", "address", "originLatitude", "originLongitude", "originAltitude", "radiusMeters", "buildingCount" })
+            Assert.True(campus.TryGetProperty(field, out _), field);
+        Assert.Equal(1000, campus.GetProperty("radiusMeters").GetDouble());
+
+        var building = await Body(await Send(HttpMethod.Post, "/api/v1/buildings", staff, new { name = "H6", campusId, latitude = 10.88, longitude = 106.8 }));
+        var buildingData = building.GetProperty("data");
+        Assert.Equal(campusId, buildingData.GetProperty("campusId").GetString());
+        Assert.Equal(name, buildingData.GetProperty("campusName").GetString());
+        var buildingId = buildingData.GetProperty("id").GetString();
+
+        var unknownCampus = await Send(HttpMethod.Post, "/api/v1/buildings", staff, new { name = "H7", campusId = "nowhere" });
+        Assert.Equal(HttpStatusCode.BadRequest, unknownCampus.StatusCode);
+
+        var conflict = await Send(HttpMethod.Delete, $"/api/v1/campuses/{campusId}", staff);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+
+        var gate = await Body(await Send(HttpMethod.Post, $"/api/v1/buildings/{buildingId}/entrances", staff,
+            new { name = "Cổng 1", latitude = 10.8801, longitude = 106.8001 }));
+        var gateData = gate.GetProperty("data");
+        Assert.True(gateData.GetProperty("isPrimary").GetBoolean());
+        foreach (var field in new[] { "id", "buildingId", "name", "latitude", "longitude", "isPrimary", "sortOrder" })
+            Assert.True(gateData.TryGetProperty(field, out _), field);
+
+        var gateId = gateData.GetProperty("id").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Put, $"/api/v1/entrances/{gateId}", staff, new { sortOrder = 3 })).StatusCode);
+        var list = await Body(await Send(HttpMethod.Get, $"/api/v1/buildings/{buildingId}/entrances", staff));
+        Assert.Equal(3, list.GetProperty("data")[0].GetProperty("sortOrder").GetInt32());
+
+        var map = (await Body(await Send(HttpMethod.Get, "/api/v1/campus/map", staff))).GetProperty("data");
+        Assert.Contains(map.GetProperty("campuses").EnumerateArray(), c => c.GetProperty("id").GetString() == campusId);
+        var mapBuilding = map.GetProperty("buildings").EnumerateArray().Single(b => b.GetProperty("id").GetString() == buildingId);
+        Assert.Equal(campusId, mapBuilding.GetProperty("campusId").GetString());
+        Assert.Equal(gateId, mapBuilding.GetProperty("entrances")[0].GetProperty("id").GetString());
+
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Delete, $"/api/v1/entrances/{gateId}", staff)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Delete, $"/api/v1/buildings/{buildingId}", staff)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Delete, $"/api/v1/campuses/{campusId}", staff)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(HttpMethod.Get, $"/api/v1/campuses/{campusId}", staff)).StatusCode);
+
+        var customer = TestBed.TokenFor(Bed.AddUser(Unique("sv")));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(HttpMethod.Get, "/api/v1/campuses", customer)).StatusCode);
     }
 
     [Fact]
