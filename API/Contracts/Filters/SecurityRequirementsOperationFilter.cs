@@ -12,7 +12,19 @@ public class SecurityRequirementsOperationFilter : IOperationFilter
         "api/v1/chat",
         "api/v1/buildings",
         "api/v1/contacts",
-        "api/v1/admin"
+        "api/v1/admin",
+        "api/v1/campuses",
+        "api/v1/floors",
+        "api/v1/rooms",
+        "api/v1/entrances",
+        "api/v1/events",
+        "api/v1/change-requests",
+        // Guest-accessible: the token is optional and used when present.
+        "api/v1/campus/map",
+        "api/v1/navigation",
+        "api/v1/feedback",
+        "api/v1/error-logs",
+        "api/v1/guest"
     };
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {

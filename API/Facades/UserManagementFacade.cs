@@ -184,6 +184,7 @@ public class UserManagementFacade : Controller
         catch (Exception ex)
         {
             logger.LogError(ex, "Unhandled error in {Path}", Request.Path);
+            ApiFacadeBase.RecordUnexpectedError(HttpContext, ex);
             return StatusCode(500, ApiResponse<object?>.Fail("Lỗi hệ thống, vui lòng thử lại sau.", "INTERNAL_ERROR"));
         }
     }

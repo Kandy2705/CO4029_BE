@@ -76,3 +76,46 @@ Tests: `dotnet test Tests/CO4029_BE.Tests` (in-memory fakes, no Supabase or SMTP
 The previous Supabase service-role credential was committed to source control. Removing it from the current file does not remove it from Git history. Rotate that credential in Supabase, update Azure App Settings, and revoke the old credential.
 
 Development permits any CORS origin only when no origins are configured. Non-development environments allow cross-origin requests only from configured origins.
+
+## Gap features (statistics, error log, feedback, events, review, area permissions, guest mode)
+
+Run `Database/Migrations/20261215_gap_features.sql` **before** deploying this API version. It creates
+`navigation_log`, `error_log`, `feedback`, `campus_event`, `content_change_request` and `staff_area_assignment`
+(row level security on, no policies) and is idempotent. The unique index on `staff_area_assignment` uses
+`NULLS NOT DISTINCT` (PostgreSQL 15+, which Supabase runs). The full contract is `docs/GAP_FEATURES_CONTRACT.md`.
+
+Behaviour changes for existing clients:
+
+- `GET /api/v1/campus/map` no longer needs a token (a token that is sent must still be valid, otherwise 401).
+- Employees: `POST /buildings` and `PUT /buildings/{id}` now answer **202** with a change request instead of
+  writing the building; `DELETE /buildings/{id}` is Admin only (403). Admin behaviour is unchanged.
+- Writes on floors, rooms, entrances and events need the area rule: an Employee must have the building, or its
+  campus, assigned in `/admin/area-assignments` (403 otherwise). An Employee with no assignment can only read.
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `POST /api/v1/navigation/logs` | optional (rate limit `public`) | Search / NavigationStart / NavigationArrive / NavigationCancel event |
+| `POST /api/v1/feedback` | optional (`public`) | Rating 1–5 with a category and an optional comment |
+| `POST /api/v1/error-logs` | optional (`public`) | Error reported by the app (stored with source `App`) |
+| `GET /api/v1/events/upcoming` | optional (`public`) | Published events not over yet, `days` 1..90 |
+| `POST /api/v1/guest/chat` | optional (`guest-chat`) | One assistant answer, nothing stored |
+| `GET/DELETE /api/v1/navigation/history` | Bearer | Route history; delete detaches the logs (kept for statistics) |
+| `GET /api/v1/users/me/areas` | Bearer | `{ isAdmin, campusIds, buildingIds }` |
+| `GET /api/v1/admin/statistics/navigation` | Employee+ | Access statistics (by day / hour in Vietnam time) |
+| `GET /api/v1/admin/navigation-logs` | Admin | Paged navigation logs |
+| `GET /api/v1/admin/error-logs`, `/summary`, `PATCH /{id}` | Admin | Error log, summary, resolve |
+| `GET /api/v1/admin/feedback`, `/summary`, `PATCH /{id}` | Admin | Feedback list, summary, review |
+| `GET/POST /api/v1/events`, `GET/PUT/DELETE /events/{id}`, `POST /events/{id}/submit` | Employee+ (area rule) | Events |
+| `POST /api/v1/events/{id}/review` | Admin | Publish or reject (a note is required to reject) |
+| `GET /api/v1/change-requests`, `GET /{id}`, `POST /{id}/cancel` | Employee+ | Own requests (Admin: all) |
+| `POST /api/v1/change-requests/{id}/review` | Admin | Approve (applies the change) or reject |
+| `GET/POST /api/v1/admin/area-assignments`, `DELETE /{id}` | Admin | Assign a campus or a building to an Employee |
+
+Guest routes accept the optional header `X-Guest-Id` (a UUID; anything else is ignored). Rate limits are per client
+IP: 60 requests/min for `public`, 10/min for `guest-chat`, answered with 429 `RATE_LIMITED`. The client IP comes
+from `X-Forwarded-For` (last entry only, as appended by the App Service front end). Optional settings
+`RateLimiting__PublicPerMinute` and `RateLimiting__GuestChatPerMinute` change the limits.
+
+Unexpected 500 errors of the API are written to `error_log` with source `Api` and context `<METHOD> <route>`
+(exception type, message and stack frames only; tokens are masked). Writing is best-effort and happens in the
+background, so a failure there never changes the response.

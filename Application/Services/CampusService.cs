@@ -3,24 +3,34 @@ using CO4029_BE.API.Contracts.Mappers;
 using CO4029_BE.API.Contracts.Requests;
 using CO4029_BE.API.Contracts.Responses;
 using CO4029_BE.Application.Abstractions;
+using CO4029_BE.Application.Exceptions;
 using CO4029_BE.Domain.Entities;
 using CO4029_BE.Utils;
 
 namespace CO4029_BE.Application.Services;
+
+/// <summary>Result of a building create/update: applied (Admin) or turned into a change request (Employee).</summary>
+public record BuildingWriteResult(BuildingReponse? Building, ChangeRequestResponse? ChangeRequest)
+{
+    public bool IsPendingReview => ChangeRequest != null;
+}
 
 public class CampusService
 {
     private readonly IBuildingRepository buildingRepository;
     private readonly ICampusRepository campusRepository;
     private readonly ICurrentUserResolver currentUser;
+    private readonly ChangeRequestService changeRequests;
 
     public CampusService(IBuildingRepository buildingRepository,
                          ICampusRepository campusRepository,
-                         ICurrentUserResolver currentUser)
+                         ICurrentUserResolver currentUser,
+                         ChangeRequestService changeRequests)
     {
         this.buildingRepository = buildingRepository;
         this.campusRepository = campusRepository;
         this.currentUser = currentUser;
+        this.changeRequests = changeRequests;
     }
 
     private async Task<Dictionary<string, string?>> CampusNames()
@@ -81,7 +91,8 @@ public class CampusService
         return await ToReponseWithCampus(building);
     }
 
-    public async Task<BuildingReponse> CreateBuilding(CreateBuildingRequest request, string accessToken)
+    /// <summary>Admin: creates the building. Employee: files a change request for an Admin to review.</summary>
+    public async Task<BuildingWriteResult> CreateBuilding(CreateBuildingRequest request, string accessToken)
     {
         var user = await currentUser.ResolveAsync(accessToken);
 
@@ -89,6 +100,9 @@ public class CampusService
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
         }
+
+        if (!AuthorizeHelper.AuthorizeForAdmin(user))
+            return new BuildingWriteResult(null, await changeRequests.RequestCreateAsync(user, request));
 
         var building = new Building
         {
@@ -101,7 +115,7 @@ public class CampusService
         };
         
         var reponse = await buildingRepository.CreateAsync(building);
-        return await ToReponseWithCampus(reponse);
+        return new BuildingWriteResult(await ToReponseWithCampus(reponse), null);
     }
 
     public async Task<IEnumerable<BuildingReponse>> GetBuildingsByUserId(string accessToken, string UserID)
@@ -117,14 +131,18 @@ public class CampusService
         return buildings.Select(building => building.ToReponse(CampusName(campusNames, building)));
     }
 
-    public async Task<BuildingReponse> UpdateBuilding(UpdateBuildingRequest request, string accessToken, string buildingId)
+    /// <summary>Admin: updates the building. Employee: files a change request (area rule applies).</summary>
+    public async Task<BuildingWriteResult> UpdateBuilding(UpdateBuildingRequest request, string accessToken, string buildingId)
     {
         var user = await currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
         {
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
         }
-        
+
+        if (!AuthorizeHelper.AuthorizeForAdmin(user))
+            return new BuildingWriteResult(null, await changeRequests.RequestUpdateAsync(user, buildingId, request));
+
         var oldBuilding = await buildingRepository.GetByIdAsync(buildingId);
         if (oldBuilding == null) throw new KeyNotFoundException("Không tồn tại building");
         var updateModel = new Building
@@ -140,7 +158,7 @@ public class CampusService
         
         await buildingRepository.UpdateAsync(buildingId, updateModel);
 
-        return await ToReponseWithCampus(updateModel);
+        return new BuildingWriteResult(await ToReponseWithCampus(updateModel), null);
     }
 
     public async Task<bool> DeleteBuilding(string buildingId, string accessToken)
@@ -151,11 +169,11 @@ public class CampusService
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
         }
         
+        if (!AuthorizeHelper.AuthorizeForAdmin(user))
+            throw new ForbiddenAccessException("Chỉ quản trị viên được xóa tòa nhà");
+
         var building = await buildingRepository.GetByIdAsync(buildingId);
         if(building == null) throw new KeyNotFoundException("Không tồn tại building");
-        
-        if (!AuthorizeHelper.AuthorizeForAdmin(user) && building.UserId != user.id)
-            throw new UnauthorizedAccessException("Bạn không có quyền xóa building của người khác");
         
         await buildingRepository.DeleteAsync(buildingId);
         
