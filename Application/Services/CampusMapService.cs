@@ -6,7 +6,7 @@ using CO4029_BE.Infrastructure.Repository;
 namespace CO4029_BE.Application.Services;
 
 /// <summary>
-/// Campus data for any signed-in user (the management endpoints stay Employee/Admin only). One query per table,
+/// Campus data for guests and any signed-in user (the management endpoints stay Employee/Admin only). One query per table,
 /// grouped in memory: the campuses have tens of buildings and rooms, not thousands.
 /// </summary>
 public class CampusMapService
@@ -32,9 +32,11 @@ public class CampusMapService
         _time = time;
     }
 
-    public async Task<CampusMapResponse> GetMapAsync(string accessToken)
+    /// <param name="accessToken">Null for guests; a token that is given must belong to an active user.</param>
+    public async Task<CampusMapResponse> GetMapAsync(string? accessToken)
     {
-        await _currentUser.ResolveAsync(accessToken);
+        if (accessToken != null)
+            await _currentUser.ResolveAsync(accessToken);
 
         var buildings = await _buildings.GetAllAsync();
         var floors = await _floors.GetAllAsync();

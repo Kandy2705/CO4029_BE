@@ -69,7 +69,15 @@ public class CampusMapServiceTests
     }
 
     [Fact]
-    public async Task Map_requires_an_active_signed_in_user()
+    public async Task Guests_get_the_map_without_a_token()
+    {
+        await buildings.CreateAsync(new Building { ID = "b1", Name = "B1" });
+        var map = await Service.GetMapAsync(null);
+        Assert.Equal("B1", Assert.Single(map.Buildings).Name);
+    }
+
+    [Fact]
+    public async Task A_given_token_must_belong_to_an_active_user()
     {
         var off = bed.AddUser("off@hcmut.edu.vn", active: false);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => Service.GetMapAsync("garbage"));

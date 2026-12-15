@@ -8,7 +8,7 @@ namespace CO4029_BE.Facades;
 
 [ApiController]
 [Route("api/v1/buildings")]
-public class CampusManagementFacade : Controller
+public class CampusManagementFacade : ApiFacadeBase
 {
     private readonly CampusService campusService;
 
@@ -18,173 +18,51 @@ public class CampusManagementFacade : Controller
     }
 
     [HttpGet("")]
-    public async Task<ActionResult<IEnumerable<BuildingReponse>>> GetBuildings()
-    {
-        try
-        {
-            var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await campusService.GetAllBuildings(token);
-            return Ok(ApiResponse<IEnumerable<BuildingReponse>>.Ok(result
-                , "Lấy các tòa nhà thành công"));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
-        }
-        catch (Exception ex)
-        {
-            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
-        }
-    }
+    public Task<ActionResult> GetBuildings() =>
+        ExecuteWithToken(token => campusService.GetAllBuildings(token), "Lấy các tòa nhà thành công");
 
     [HttpGet("{buildingId}")]
-    public async Task<ActionResult<BuildingReponse>> GetBuilding(string buildingId)
-    {
-        try
-        {
-            var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await campusService.GetBuildingById(buildingId, token);
-            return Ok(ApiResponse<BuildingReponse>.Ok(result, message: "Lấy tòa nhà thành công"));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
-        }
-        catch (Exception ex)
-        {
-            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
-        }
-    }
+    public Task<ActionResult> GetBuilding(string buildingId) =>
+        ExecuteWithToken(token => campusService.GetBuildingById(buildingId, token), "Lấy tòa nhà thành công");
 
+    /// <summary>Admin: 200 with the building. Employee: 202 with the change request waiting for review.</summary>
     [HttpPost("")]
-    public async Task<ActionResult<BuildingReponse>> CreateBuilding([FromBody] CreateBuildingRequest request)
-    {
-        try
-        {
-            var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await campusService.CreateBuilding(request, token);
-            return Ok(ApiResponse<BuildingReponse>.Ok(result, message: "Tạo tòa nhà thành công"));
-        }
-        catch (ArgumentException ex)
-        {
-            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
-        }
-        catch (Exception ex)
-        {
-            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
-        }
-    }
+    [ProducesResponseType(typeof(ApiResponse<BuildingReponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<ChangeRequestResponse>), StatusCodes.Status202Accepted)]
+    public Task<ActionResult> CreateBuilding([FromBody] CreateBuildingRequest request) =>
+        WriteBuilding(token => campusService.CreateBuilding(request, token), "Tạo tòa nhà thành công");
 
+    /// <summary>Admin: 200 with the building. Employee: 202 with the change request waiting for review.</summary>
     [HttpPut("{buildingId}")]
-    public async Task<ActionResult<BuildingReponse>> UpdateBuilding([FromBody] UpdateBuildingRequest request, string buildingId)
-    {
-        try
-        {
-            var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await campusService.UpdateBuilding(request, token, buildingId);
-            return Ok(ApiResponse<BuildingReponse>.Ok(result, message: "Thay đổi thông tin tòa nhà thành công"));
-        }
-        catch (ArgumentException ex)
-        {
-            return BadRequest(ApiResponse<object?>.Fail(ex.Message, "BAD_REQUEST"));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
-        }
-        catch (Exception ex)
-        {
-            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
-        }
-    }
+    [ProducesResponseType(typeof(ApiResponse<BuildingReponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<ChangeRequestResponse>), StatusCodes.Status202Accepted)]
+    public Task<ActionResult> UpdateBuilding([FromBody] UpdateBuildingRequest request, string buildingId) =>
+        WriteBuilding(token => campusService.UpdateBuilding(request, token, buildingId),
+            "Thay đổi thông tin tòa nhà thành công");
 
     [HttpDelete("{buildingId}")]
-    public async Task<ActionResult<bool>> DeleteBuilding(string buildingId)
-    {
-        try
-        {
-            var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await campusService.DeleteBuilding(buildingId, token);
-            return Ok(ApiResponse<bool>.Ok(result, message: "Xóa thành công tòa nhà"));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
-        }
-        catch (Exception ex)
-        {
-            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
-        }
-    }
+    public Task<ActionResult> DeleteBuilding(string buildingId) =>
+        ExecuteWithToken(token => campusService.DeleteBuilding(buildingId, token), "Xóa thành công tòa nhà");
 
     [HttpGet("users/{userId}")]
-    public async Task<ActionResult<BuildingReponse>> GetBuildingByUserId(string userId)
+    public Task<ActionResult> GetBuildingByUserId(string userId) =>
+        ExecuteWithToken(token => campusService.GetBuildingsByUserId(token, userId),
+            "Lấy tòa nhà theo thông tin người add");
+
+    private async Task<ActionResult> WriteBuilding(Func<string, Task<BuildingWriteResult>> action, string message)
     {
         try
         {
             var token = await AccessToken.GetAccessToken(HttpContext);
-            var result = await campusService.GetBuildingsByUserId(token, userId);
-            return Ok(ApiResponse<IEnumerable<BuildingReponse>>.Ok(result, message: "Lấy tòa nhà theo thông tin người add"));
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Conflict(ApiResponse<object?>.Fail(ex.Message, "CONFLICT"));
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return Unauthorized(ApiResponse<object?>.Fail(ex.Message, "UNAUTHORIZED"));
-        }
-        catch (KeyNotFoundException ex)
-        {
-            return NotFound(ApiResponse<object?>.Fail(ex.Message, "NOT_FOUND"));
+            var result = await action(token);
+            if (result.ChangeRequest != null)
+                return StatusCode(StatusCodes.Status202Accepted,
+                    ApiResponse<ChangeRequestResponse>.Ok(result.ChangeRequest, ChangeRequestService.SubmittedMessage));
+            return Ok(ApiResponse<BuildingReponse>.Ok(result.Building!, message));
         }
         catch (Exception ex)
         {
-            return StatusCode(500, ApiResponse<object?>.Fail(ex.Message, "INTERNAL_ERROR"));
+            return HandleException(ex);
         }
     }
 }

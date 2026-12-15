@@ -184,6 +184,7 @@ public class AdminManagementFacade : Controller
                     "CONFLICT"));
             default:
                 _logger.LogError(exception, "Unexpected error while attempting to {Operation}", operation);
+                ApiFacadeBase.RecordUnexpectedError(HttpContext, exception);
                 return StatusCode(
                     StatusCodes.Status500InternalServerError,
                     ApiResponse<object?>.Fail("Đã xảy ra lỗi nội bộ.", "INTERNAL_ERROR"));

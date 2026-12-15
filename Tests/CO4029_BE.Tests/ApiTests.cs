@@ -20,50 +20,14 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     public sealed class Factory : WebApplicationFactory<Program>
     {
         public TestBed Bed { get; } = new();
-        public InMemoryBuildingRepository Buildings { get; } = new();
-        public InMemoryFloorRepository Floors { get; } = new();
-        public InMemoryRoomRepository Rooms { get; } = new();
-        public InMemoryCampusRepository Campuses { get; } = new();
-        public InMemoryBuildingEntranceRepository Entrances { get; } = new();
+        public InMemoryBuildingRepository Buildings => Bed.Buildings;
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("Supabase:Url", "http://localhost:54321");
             builder.UseSetting("Supabase:PublishableKey", "test-key");
-            builder.ConfigureServices(services =>
-            {
-                services.RemoveAll<IUserRepository>();
-                services.RemoveAll<IOtpCodeRepository>();
-                services.RemoveAll<IBuildingRepository>();
-                services.RemoveAll<IFloorRepository>();
-                services.RemoveAll<IRoomRepository>();
-                services.RemoveAll<ICampusRepository>();
-                services.RemoveAll<IBuildingEntranceRepository>();
-                services.RemoveAll<ICategoryRepository>();
-                services.RemoveAll<IQuestionRepository>();
-                services.RemoveAll<IAnswerRepository>();
-                services.RemoveAll<IAuthGateway>();
-                services.RemoveAll<ICurrentUserResolver>();
-                services.RemoveAll<IOtpMailer>();
-                services.RemoveAll<TimeProvider>();
-                services.RemoveAll<IAvatarStorage>();
-                services.AddSingleton<IUserRepository>(Bed.Users);
-                services.AddSingleton<IOtpCodeRepository>(Bed.Otps);
-                services.AddSingleton<IBuildingRepository>(Buildings);
-                services.AddSingleton<IFloorRepository>(Floors);
-                services.AddSingleton<IRoomRepository>(Rooms);
-                services.AddSingleton<ICampusRepository>(Campuses);
-                services.AddSingleton<IBuildingEntranceRepository>(Entrances);
-                services.AddSingleton<ICategoryRepository>(Bed.Categories);
-                services.AddSingleton<IQuestionRepository>(Bed.Questions);
-                services.AddSingleton<IAnswerRepository>(Bed.Answers);
-                services.AddSingleton<IAuthGateway>(Bed.Auth);
-                services.AddSingleton<IOtpMailer>(Bed.Mailer);
-                services.AddSingleton<TimeProvider>(Bed.Time);
-                services.AddSingleton<IAvatarStorage>(Bed.Avatars);
-                services.AddScoped<ICurrentUserResolver, FakeCurrentUserResolver>();
-            });
+            builder.ConfigureServices(services => Bed.ReplaceServices(services));
         }
     }
 
@@ -189,9 +153,15 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     }
 
     [Fact]
-    public async Task Campus_map_is_401_without_token_and_200_for_a_customer()
+    public async Task Campus_map_is_open_to_guests_rejects_bad_tokens_and_serves_customers()
     {
-        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/v1/campus/map")).StatusCode);
+        // Guest mode: no Authorization header is fine; a header that is present must be valid.
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/campus/map")).StatusCode);
+        using (var bad = new HttpRequestMessage(HttpMethod.Get, "/api/v1/campus/map"))
+        {
+            bad.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "garbage");
+            Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(bad)).StatusCode);
+        }
 
         await factory.Buildings.CreateAsync(new Building { ID = "b9-" + Guid.NewGuid(), Name = "B9" });
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/v1/campus/map");
@@ -215,7 +185,8 @@ public class ApiTests : IClassFixture<ApiTests.Factory>
     [Fact]
     public async Task Campus_and_entrance_endpoints_use_the_agreed_contract()
     {
-        var staff = TestBed.TokenFor(Bed.AddUser(Unique("staff"), role: CO4029_BE.Domain.Constants.UserRoles.Employee));
+        // Admin: an Employee's building writes now become change requests (see GapFeatureApiTests).
+        var staff = TestBed.TokenFor(Bed.AddUser(Unique("staff"), role: CO4029_BE.Domain.Constants.UserRoles.Admin));
         var name = "Cơ sở " + Guid.NewGuid();
 
         var bad = await Send(HttpMethod.Post, "/api/v1/campuses", staff, new { name, originLatitude = 95, originLongitude = 106.8 });

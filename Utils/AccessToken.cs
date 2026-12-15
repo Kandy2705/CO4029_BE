@@ -16,6 +16,23 @@ public static class AccessToken
         }
         return Task.FromResult(authorizationHeader.Substring("Bearer ".Length).Trim());
     }
+
+    /// <summary>
+    /// For endpoints guests may call: null when there is no Authorization header. A header that is present
+    /// must be a Bearer token (it is then validated by the caller), so a broken sign-in is not silently a guest.
+    /// </summary>
+    public static string? GetOptionalAccessToken(HttpContext context)
+    {
+        var authorizationHeader = context.Request.Headers["Authorization"].FirstOrDefault();
+        if (authorizationHeader == null)
+            return null;
+        if (!authorizationHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(authorizationHeader["Bearer ".Length..]))
+        {
+            throw new UnauthorizedAccessException("Access token sai định dạng (Bearer ...)");
+        }
+        return authorizationHeader["Bearer ".Length..].Trim();
+    }
     
     public static async Task<User> GetUser(string accessToken, Client _supabaseClient, IUserRepository _userRepository)
     {

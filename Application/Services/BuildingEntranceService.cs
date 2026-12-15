@@ -18,27 +18,27 @@ public class BuildingEntranceService
     private readonly IBuildingEntranceRepository _entrances;
     private readonly IBuildingRepository _buildings;
     private readonly ICurrentUserResolver _currentUser;
+    private readonly AreaAccessService _areaAccess;
 
     public BuildingEntranceService(IBuildingEntranceRepository entrances, IBuildingRepository buildings,
-        ICurrentUserResolver currentUser)
+        ICurrentUserResolver currentUser, AreaAccessService areaAccess)
     {
         _entrances = entrances;
         _buildings = buildings;
         _currentUser = currentUser;
+        _areaAccess = areaAccess;
     }
 
-    private async Task EnsureManager(string accessToken)
+    private async Task<User> EnsureManager(string accessToken)
     {
         var user = await _currentUser.ResolveAsync(accessToken);
         if (!AuthorizeHelper.AuthorizeForEmployee(user))
             throw new UnauthorizedAccessException("Bạn không có quyền để sử dụng API này");
+        return user;
     }
 
-    private async Task EnsureBuilding(string buildingId)
-    {
-        if (await _buildings.GetByIdAsync(buildingId) == null)
-            throw new KeyNotFoundException("Không tồn tại building");
-    }
+    private async Task<Building> EnsureBuilding(string buildingId) =>
+        await _buildings.GetByIdAsync(buildingId) ?? throw new KeyNotFoundException("Không tồn tại building");
 
     public async Task<IEnumerable<EntranceResponse>> GetEntrances(string buildingId, string accessToken)
     {
@@ -50,8 +50,8 @@ public class BuildingEntranceService
 
     public async Task<EntranceResponse> CreateEntrance(string buildingId, EntranceRequest request, string accessToken)
     {
-        await EnsureManager(accessToken);
-        await EnsureBuilding(buildingId);
+        var user = await EnsureManager(accessToken);
+        await _areaAccess.EnsureCanManageBuildingAsync(user, await EnsureBuilding(buildingId));
         var existing = (await _entrances.GetByBuildingIdAsync(buildingId)).ToList();
 
         var entrance = new BuildingEntrance
@@ -73,9 +73,10 @@ public class BuildingEntranceService
 
     public async Task<EntranceResponse> UpdateEntrance(string entranceId, EntranceRequest request, string accessToken)
     {
-        await EnsureManager(accessToken);
+        var user = await EnsureManager(accessToken);
         var old = await _entrances.GetByIdAsync(entranceId)
             ?? throw new KeyNotFoundException("Không tồn tại lối vào");
+        await _areaAccess.EnsureCanManageBuildingAsync(user, old.BuildingId);
 
         var updated = new BuildingEntrance
         {
@@ -97,9 +98,10 @@ public class BuildingEntranceService
 
     public async Task<bool> DeleteEntrance(string entranceId, string accessToken)
     {
-        await EnsureManager(accessToken);
+        var user = await EnsureManager(accessToken);
         var entrance = await _entrances.GetByIdAsync(entranceId)
             ?? throw new KeyNotFoundException("Không tồn tại lối vào");
+        await _areaAccess.EnsureCanManageBuildingAsync(user, entrance.BuildingId);
         await _entrances.DeleteAsync(entranceId);
 
         if (entrance.IsPrimary && entrance.BuildingId != null)

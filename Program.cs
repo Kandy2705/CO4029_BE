@@ -1,6 +1,7 @@
 using CO4029_BE.Application;
 using CO4029_BE.Infrastructure;
 using CO4029_BE.API.Contracts.Examples;
+using CO4029_BE.API.RateLimiting;
 using Microsoft.OpenApi.Models;
 using Supabase;
 
@@ -11,6 +12,8 @@ var builder = WebApplication.CreateBuilder(args);
 // ----------------------------
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
+builder.Services.AddClientIpForwarding();
+builder.Services.AddApiRateLimiting(builder.Configuration);
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("ConfiguredCors", policy =>
@@ -60,6 +63,8 @@ var app = builder.Build();
 // ----------------------------
 // 3. Middleware
 // ----------------------------
+// First, so everything after it (the rate limiter in particular) sees the real client IP.
+app.UseForwardedHeaders();
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
@@ -72,6 +77,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHttpsRedirection();
 }
 app.UseCors("ConfiguredCors");
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();

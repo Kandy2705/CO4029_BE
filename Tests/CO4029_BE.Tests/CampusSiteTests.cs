@@ -134,7 +134,8 @@ public class BuildingEntranceServiceTests
     private readonly InMemoryBuildingEntranceRepository entrances = new();
     private readonly InMemoryBuildingRepository buildings = new();
 
-    private BuildingEntranceService Service => new(entrances, buildings, bed.CurrentUser);
+    private BuildingEntranceService Service => new(entrances, buildings, bed.CurrentUser,
+        new AreaAccessService(bed.AreaAssignments, buildings));
     private readonly string token;
 
     public BuildingEntranceServiceTests()
@@ -239,11 +240,14 @@ public class BuildingCampusTests
     private readonly InMemoryCampusRepository campuses = new();
     private readonly string token;
 
-    private CampusService Service => new(buildings, campuses, bed.CurrentUser);
+    private CampusService Service => new(buildings, campuses, bed.CurrentUser,
+        new ChangeRequestService(bed.ChangeRequests, buildings, campuses, bed.Users, bed.CurrentUser,
+            new AreaAccessService(bed.AreaAssignments, buildings), bed.Time));
 
     public BuildingCampusTests()
     {
-        token = TestBed.TokenFor(bed.AddUser("staff@hcmut.edu.vn", role: UserRoles.Employee));
+        // Admin: Employee building writes go through change requests (ChangeRequestTests).
+        token = TestBed.TokenFor(bed.AddUser("staff@hcmut.edu.vn", role: UserRoles.Admin));
         campuses.Items["lt"] = new Campus { Id = "lt", Name = "Cơ sở Lý Thường Kiệt", OriginLatitude = 10.77, OriginLongitude = 106.65 };
         campuses.Items["da"] = new Campus { Id = "da", Name = "Cơ sở Dĩ An", OriginLatitude = 10.88, OriginLongitude = 106.80 };
     }
@@ -251,18 +255,18 @@ public class BuildingCampusTests
     [Fact]
     public async Task Create_and_update_link_buildings_to_existing_campuses()
     {
-        var created = await Service.CreateBuilding(new CreateBuildingRequest { Name = "B1", CampusId = "lt" }, token);
+        var created = (await Service.CreateBuilding(new CreateBuildingRequest { Name = "B1", CampusId = "lt" }, token)).Building!;
         Assert.Equal("lt", created.CampusId);
         Assert.Equal("Cơ sở Lý Thường Kiệt", created.CampusName);
 
-        var kept = await Service.UpdateBuilding(new UpdateBuildingRequest { Name = "B1 mới" }, token, created.Id!);
+        var kept = (await Service.UpdateBuilding(new UpdateBuildingRequest { Name = "B1 mới" }, token, created.Id!)).Building!;
         Assert.Equal("lt", kept.CampusId);
 
-        var moved = await Service.UpdateBuilding(new UpdateBuildingRequest { CampusId = "da" }, token, created.Id!);
+        var moved = (await Service.UpdateBuilding(new UpdateBuildingRequest { CampusId = "da" }, token, created.Id!)).Building!;
         Assert.Equal("Cơ sở Dĩ An", moved.CampusName);
         Assert.Equal("da", buildings.Items[created.Id!].CampusId);
 
-        var detached = await Service.UpdateBuilding(new UpdateBuildingRequest { CampusId = "" }, token, created.Id!);
+        var detached = (await Service.UpdateBuilding(new UpdateBuildingRequest { CampusId = "" }, token, created.Id!)).Building!;
         Assert.Null(detached.CampusId);
         Assert.Null(detached.CampusName);
 
@@ -277,7 +281,7 @@ public class BuildingCampusTests
             Service.CreateBuilding(new CreateBuildingRequest { Name = "B1", CampusId = "nowhere" }, token));
         Assert.Empty(buildings.Items);
 
-        var created = await Service.CreateBuilding(new CreateBuildingRequest { Name = "B1" }, token);
+        var created = (await Service.CreateBuilding(new CreateBuildingRequest { Name = "B1" }, token)).Building!;
         Assert.Null(created.CampusId);
         await Assert.ThrowsAsync<ArgumentException>(() =>
             Service.UpdateBuilding(new UpdateBuildingRequest { CampusId = "nowhere" }, token, created.Id!));

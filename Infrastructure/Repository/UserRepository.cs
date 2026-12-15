@@ -15,6 +15,7 @@ namespace CO4029_BE.Infrastructure.Repository
             string? role,
             bool? isActive);
         Task<int> CountByActiveAsync(bool isActive);
+        Task<IEnumerable<User>> GetByIdsAsync(IEnumerable<string> ids);
     }
     public class UserRepository : Repository<User>, IUserRepository
     {
@@ -57,6 +58,17 @@ namespace CO4029_BE.Infrastructure.Repository
                 .Table<User>()
                 .Filter("is_active", Constants.Operator.Equals, isActive.ToString().ToLowerInvariant())
                 .Count(Constants.CountType.Exact);
+        }
+
+        public async Task<IEnumerable<User>> GetByIdsAsync(IEnumerable<string> ids)
+        {
+            var list = ids.Where(id => !string.IsNullOrEmpty(id)).Distinct().Cast<object>().ToList();
+            if (list.Count == 0)
+                return Array.Empty<User>();
+            var response = await Table
+                .Filter("id", Constants.Operator.In, list)
+                .Get();
+            return response.Models;
         }
 
         private static IPostgrestTable<User> ApplyFilters(

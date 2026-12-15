@@ -26,6 +26,16 @@ namespace CO4029_BE.Application
             services.AddScoped<ChatboxService>();
             services.AddScoped<QuestionService>();
             services.AddScoped<DashboardService>();
+            services.AddScoped<AreaAccessService>();
+            services.AddScoped<ChangeRequestService>();
+            services.AddScoped<NavigationLogService>();
+            services.AddScoped<NavigationStatisticsService>();
+            services.AddScoped<ErrorLogService>();
+            services.AddScoped<FeedbackService>();
+            services.AddScoped<CampusEventService>();
+            services.AddScoped<AreaAssignmentService>();
+            services.AddScoped<GuestChatService>();
+            services.AddSingleton<IErrorLogWriter, ErrorLogWriter>();
             services.AddScoped<EmailService>();
             services.AddScoped<IOtpMailer>(provider => provider.GetRequiredService<EmailService>());
             services.AddHttpClient<ChatbotApiService>();

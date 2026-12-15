@@ -54,6 +54,12 @@ namespace CO4029_BE.Infrastructure
             services.AddScoped<ICategoryRepository, CategoryRepository>();
             services.AddScoped<IQuestionRepository, QuestionRepository>();
             services.AddScoped<IAnswerRepository, AnswerRepository>();
+            services.AddScoped<INavigationLogRepository, NavigationLogRepository>();
+            services.AddScoped<IErrorLogRepository, ErrorLogRepository>();
+            services.AddScoped<IFeedbackRepository, FeedbackRepository>();
+            services.AddScoped<ICampusEventRepository, CampusEventRepository>();
+            services.AddScoped<IContentChangeRequestRepository, ContentChangeRequestRepository>();
+            services.AddScoped<IStaffAreaAssignmentRepository, StaffAreaAssignmentRepository>();
             return services;
         }
 
