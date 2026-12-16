@@ -7,6 +7,10 @@ on:
   push:
     branches:
       - master
+    # Changes to the uptime check alone do not redeploy the backend.
+    paths-ignore:
+      - '.github/workflows/uptime.yml'
+      - 'tools/uptime_report.py'
   workflow_dispatch:
 
 jobs:
