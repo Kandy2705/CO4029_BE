@@ -1,0 +1,35 @@
+name: Uptime check
+
+# Measures the thesis requirement "Backend available >= 99.5% of the time between 06:00 and 22:00".
+# Every 15 minutes in that window (Vietnam time = UTC+7, so 23:00-14:45 UTC) one request goes to a
+# public endpoint that also reads the database. A run that ends green means the backend answered 200
+# within 30 s; a red run means it did not. tools/uptime_report.py turns the run history into a percentage.
+# There is deliberately no retry, so a short outage is counted rather than hidden.
+on:
+  schedule:
+    - cron: "*/15 23 * * *"
+    - cron: "*/15 0-14 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: GET /api/v1/campus/map
+        env:
+          URL: https://ar-agentic-bscygtc7gdf7b4ga.southeastasia-01.azurewebsites.net/api/v1/campus/map
+        run: |
+          result=$(curl -sS -o /dev/null -w '%{http_code} %{time_total}' --max-time 30 "$URL") || result="000 30"
+          code=${result%% *}
+          seconds=${result#* }
+          echo "HTTP $code in ${seconds}s"
+          if [ "$code" = "200" ]; then
+            echo "UP: HTTP $code in ${seconds}s" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "DOWN: HTTP $code" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
