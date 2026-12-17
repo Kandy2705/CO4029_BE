@@ -34,6 +34,8 @@ def setup_function():
     bot.fetch = lambda table, select: TABLES[table]
     bot._cache.update(at=0.0, docs=[], bm25=None)
     bot.LLM_KEY = ""
+    bot.JINA_KEY = ""
+    bot._vectors.clear()
 
 
 client = TestClient(bot.app)
@@ -142,3 +144,108 @@ def test_falls_back_to_bm25_on_an_error_status_or_empty_reply(monkeypatch):
     assert "gsk-test" not in str(health)
     use_model(monkeypatch, FakeModel("   "))
     assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")
+
+
+# --- Hybrid retrieval: Jina embeddings + BM25 fused with RRF ---
+
+# Fake embedding space: one axis per topic; texts on no topic point to the last axis, far from every item.
+TOPICS = [("thư viện", "mượn sách", "đọc sách"), ("b9",), ("camera", "mũi tên", "chỉ đường")]
+
+
+def fake_vector(text):
+    t = text.lower()
+    v = [1.0 if any(k in t for k in keys) else 0.0 for keys in TOPICS] + [0.0]
+    if not any(v):
+        v[-1] = 1.0
+    return v
+
+
+class FakeJina:
+    """Stands in for httpx.post to Jina (embeddings) and to the language model; records both."""
+
+    def __init__(self, fail=None):
+        self.fail, self.embeds, self.chats = fail, [], []
+
+    def __call__(self, url, headers, json, timeout):
+        request = httpx.Request("POST", url)
+        if url == bot.JINA_URL:
+            self.embeds.append(json)
+            if self.fail:
+                raise self.fail
+            data = [{"index": i, "embedding": fake_vector(t)} for i, t in enumerate(json["input"])]
+            return httpx.Response(200, json={"data": list(reversed(data))}, request=request)
+        self.chats.append(json)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]}, request=request)
+
+
+def use_jina(monkeypatch, fake, llm=True):
+    bot.JINA_KEY = "jina-test"
+    bot.LLM_KEY = "gsk-test" if llm else ""
+    bot._vectors.clear()
+    monkeypatch.setattr(bot.httpx, "post", fake)
+    return fake
+
+
+def context_of(fake):
+    return fake.chats[-1]["messages"][1]["content"]
+
+
+def test_rrf_adds_reciprocal_ranks_from_both_lists():
+    # doc 0: 1/61 + 1/62, doc 2: 1/63 + 1/61, doc 1: 1/62
+    assert bot.rrf([[0, 1, 2], [2, 0]], [1.0, 1.0]) == [0, 2, 1]
+    assert bot.rrf([[0, 1], []], [1.0, 1.0]) == [0, 1]
+    assert bot.rrf([[0], [1]], [1.0, 2.0]) == [1, 0]  # a heavier list wins a tie of ranks
+
+
+def test_semantic_search_finds_an_item_with_no_shared_words(monkeypatch):
+    fake = use_jina(monkeypatch, FakeJina())
+    reply("Chỗ nào mượn sách vậy?")  # no word in common with "Thư viện"
+    assert "Thư viện có trong bản đồ" in context_of(fake)
+    sent = fake.embeds
+    assert {e["task"] for e in sent} == {"retrieval.passage", "retrieval.query"}
+    assert all(e["model"] == "jina-embeddings-v3" and e["normalized"] for e in sent)
+
+
+def test_items_below_the_similarity_threshold_are_not_context(monkeypatch):
+    fake = use_jina(monkeypatch, FakeJina())
+    assert reply("giá vé xem phim hôm nay") == bot.FALLBACK
+    assert fake.chats == []  # nothing retrieved by either method, so no model call
+
+
+def test_passages_are_embedded_once_and_reused(monkeypatch):
+    fake = use_jina(monkeypatch, FakeJina())
+    reply("Tòa B9 ở đâu?")
+    reply("Phòng B9-104 ở tầng mấy?")
+    passages = [e for e in fake.embeds if e["task"] == "retrieval.passage"]
+    assert len(passages) == 1 and len(passages[0]["input"]) == 5  # 1 support answer, 2 buildings, 2 rooms
+    assert client.get("/health").json()["embedding"]["cached"] == 5
+
+
+def test_both_rankings_reach_the_context(monkeypatch):
+    fake = use_jina(monkeypatch, FakeJina())
+    reply("B9-104 chỉ đường")  # BM25 finds the room, embeddings find the camera/arrow support answer
+    context = context_of(fake)
+    assert "B9-104" in context and "quyền camera" in context
+
+
+def test_bm25_alone_when_jina_fails(monkeypatch):
+    fake = use_jina(monkeypatch, FakeJina(fail=httpx.ConnectTimeout("slow")))
+    reply("Tòa B9 ở đâu?")
+    assert "Tòa B9: Dãy nhà B9" in context_of(fake)
+    health = client.get("/health").json()["embedding"]
+    assert health["key_set"] and health["last_error"].startswith("ConnectTimeout") and "jina-test" not in str(health)
+    use_jina(monkeypatch, FakeJina(fail=httpx.ConnectError("down")), llm=False)
+    assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")  # and the BM25 reply without a language model
+
+
+def test_only_edited_items_are_embedded_again(monkeypatch):
+    fake = use_jina(monkeypatch, FakeJina())
+    reply("Tòa B9 ở đâu?")
+    edited = {**TABLES, "building": [{"id": "b9", "name": "B9", "content": "Dãy nhà B9, cơ sở 1, gần cổng Lý Thường Kiệt."},
+                                     TABLES["building"][1]]}
+    bot.fetch = lambda table, select: edited[table]
+    bot._cache.update(at=0.0, bm25=None)  # the admin page changed: reload
+    reply("Tòa B9 ở đâu?")
+    passages = [e["input"] for e in fake.embeds if e["task"] == "retrieval.passage"]
+    assert len(passages) == 2 and passages[1] == ["Tòa B9: Dãy nhà B9, cơ sở 1, gần cổng Lý Thường Kiệt."]
+    assert len(bot._vectors) == 5  # the old B9 text was dropped
