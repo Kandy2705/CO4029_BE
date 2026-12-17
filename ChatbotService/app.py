@@ -33,7 +33,7 @@ TOP_K = int(os.environ.get("TOP_K", "5"))
 DEEPSEEK_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 DEEPSEEK_URL = os.environ.get("DEEPSEEK_URL", "https://api.deepseek.com").rstrip("/")
 DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
-LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "20"))
+LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "8"))  # the app gives up after 15 s
 
 # Question words that say nothing about the topic (accents removed).
 STOPWORDS = set(
