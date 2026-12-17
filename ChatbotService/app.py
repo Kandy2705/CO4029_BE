@@ -122,6 +122,7 @@ def build_documents() -> list[tuple[str, str, str]]:
 
 
 _cache: dict = {"at": 0.0, "docs": [], "bm25": None}
+_llm: dict = {"last_error": None, "last_ok": None}  # what /health reports about DeepSeek (never the key)
 
 
 def index():
@@ -176,15 +177,21 @@ def answer(message: str) -> str:
     if not DEEPSEEK_KEY or not context:
         return reply
     try:
-        return generate(message, context)
+        text = generate(message, context)
+        _llm["last_ok"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        return text
     except Exception as error:  # DeepSeek down, slow, out of credit or malformed: keep the BM25 reply
-        print(f"DeepSeek unavailable, using BM25: {type(error).__name__}", flush=True)
+        status = getattr(getattr(error, "response", None), "status_code", None)
+        _llm["last_error"] = f"{type(error).__name__}{f' {status}' if status else ''} at " + time.strftime(
+            "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
+        )
+        print(f"DeepSeek unavailable, using BM25: {_llm['last_error']}", flush=True)
         return reply
 
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "llm": {"model": DEEPSEEK_MODEL, "key_set": bool(DEEPSEEK_KEY), **_llm}}
 
 
 @app.post("/chat")
