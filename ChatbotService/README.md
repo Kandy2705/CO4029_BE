@@ -3,7 +3,7 @@
 Trả lời câu hỏi của trợ lý trong app từ dữ liệu trên trang quản trị theo kiểu **RAG** (truy xuất rồi sinh câu trả lời):
 
 1. **Truy xuất:** câu hỏi được so khớp bằng BM25 ([rank_bm25](https://github.com/dorianbrown/rank_bm25)) với các câu hỏi hỗ trợ đã có trả lời, các tòa nhà (tên + "Mô tả") và các phòng. `TOP_K` (mặc định 5) đoạn khớp nhất có điểm dương là ngữ cảnh.
-2. **Sinh câu trả lời:** câu hỏi và ngữ cảnh được gửi tới DeepSeek (`DEEPSEEK_MODEL`, mặc định `deepseek-chat`, API tương thích OpenAI) với chỉ dẫn chỉ trả lời dựa trên ngữ cảnh.
+2. **Sinh câu trả lời:** câu hỏi và ngữ cảnh được gửi tới DeepSeek (`DEEPSEEK_MODEL`, mặc định `deepseek-flash`, tắt chế độ suy nghĩ để trả lời nhanh, API tương thích OpenAI) với chỉ dẫn chỉ trả lời dựa trên ngữ cảnh.
 
 Không có ngữ cảnh thì trả câu hướng dẫn, không gọi DeepSeek. Chưa đặt `DEEPSEEK_API_KEY`, hoặc DeepSeek lỗi, hết tiền hay quá `LLM_TIMEOUT` giây (mặc định 8, vì ứng dụng chỉ chờ 15 giây), thì trả câu khớp nhất của BM25 như trước (nếu chứa ít nhất một nửa số từ có nghĩa của câu hỏi), nên trợ lý luôn có câu trả lời.
 
