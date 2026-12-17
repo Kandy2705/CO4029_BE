@@ -3,9 +3,9 @@
 Retrieval-augmented generation (RAG):
 1. Retrieve: the question is matched with BM25 (rank_bm25) against the support questions that have an answer,
    the buildings (name + "Mô tả") and the rooms. The best TOP_K matches with a positive score are the context.
-2. Generate: the question and that context go to DeepSeek (OpenAI-compatible chat completions, model
-   DEEPSEEK_MODEL), told to answer only from the context.
-Without DEEPSEEK_API_KEY, or when DeepSeek fails or times out, the reply is the best BM25 match as before
+2. Generate: the question and that context go to a language model through an OpenAI-compatible chat
+   completions API (default: Groq, free plan, model openai/gpt-oss-120b), told to answer only from the context.
+Without LLM_API_KEY, or when the model fails, is rate limited or times out, the reply is the best BM25 match as before
 (used when it contains at least half of the question's meaningful words), so the assistant always answers.
 
 Contract used by the Backend (ChatbotApiService):
@@ -30,9 +30,10 @@ API_KEY = os.environ.get("CHATBOT_API_KEY", "")
 CACHE_SECONDS = int(os.environ.get("CACHE_SECONDS", "300"))
 MIN_COVERAGE = float(os.environ.get("MIN_COVERAGE", "0.5"))
 TOP_K = int(os.environ.get("TOP_K", "5"))
-DEEPSEEK_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
-DEEPSEEK_URL = os.environ.get("DEEPSEEK_URL", "https://api.deepseek.com").rstrip("/")
-DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
+LLM_KEY = os.environ.get("LLM_API_KEY", "")
+LLM_URL = os.environ.get("LLM_URL", "https://api.groq.com/openai/v1").rstrip("/")
+LLM_MODEL = os.environ.get("LLM_MODEL", "openai/gpt-oss-120b")
+LLM_REASONING_EFFORT = os.environ.get("LLM_REASONING_EFFORT", "low")  # gpt-oss reasons before answering; keep it short
 LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "8"))  # the app gives up after 15 s
 
 # Question words that say nothing about the topic (accents removed).
@@ -122,7 +123,7 @@ def build_documents() -> list[tuple[str, str, str]]:
 
 
 _cache: dict = {"at": 0.0, "docs": [], "bm25": None}
-_llm: dict = {"last_error": None, "last_ok": None}  # what /health reports about DeepSeek (never the key)
+_llm: dict = {"last_error": None, "last_ok": None}  # what /health reports about the model (never the key)
 
 
 def index():
@@ -148,20 +149,21 @@ def retrieve(message: str) -> tuple[str, list[str]]:
 
 
 def generate(message: str, context: list[str]) -> str:
-    """DeepSeek's answer to the question from the context; raises on any failure."""
+    """The language model's answer to the question from the context; raises on any failure."""
     data = "\n".join(f"- {line}" for line in context)
     response = httpx.post(
-        f"{DEEPSEEK_URL}/chat/completions",
-        headers={"Authorization": f"Bearer {DEEPSEEK_KEY}"},
+        f"{LLM_URL}/chat/completions",
+        headers={"Authorization": f"Bearer {LLM_KEY}"},
         json={
-            "model": DEEPSEEK_MODEL,
+            "model": LLM_MODEL,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": f"DỮ LIỆU:\n{data}\n\nCÂU HỎI: {message}"},
             ],
-            "thinking": {"type": "disabled"},  # thinking mode is on by default and too slow for a chat reply
+            "reasoning_effort": LLM_REASONING_EFFORT,
+            "include_reasoning": False,  # only the answer comes back
             "temperature": 0.2,
-            "max_tokens": 300,
+            "max_completion_tokens": 1000,  # reasoning tokens count here too
         },
         timeout=LLM_TIMEOUT,
     )
@@ -174,24 +176,24 @@ def generate(message: str, context: list[str]) -> str:
 
 def answer(message: str) -> str:
     reply, context = retrieve(message)
-    if not DEEPSEEK_KEY or not context:
+    if not LLM_KEY or not context:
         return reply
     try:
         text = generate(message, context)
         _llm["last_ok"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         return text
-    except Exception as error:  # DeepSeek down, slow, out of credit or malformed: keep the BM25 reply
+    except Exception as error:  # model down, slow, rate limited or malformed: keep the BM25 reply
         status = getattr(getattr(error, "response", None), "status_code", None)
         _llm["last_error"] = f"{type(error).__name__}{f' {status}' if status else ''} at " + time.strftime(
             "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
         )
-        print(f"DeepSeek unavailable, using BM25: {_llm['last_error']}", flush=True)
+        print(f"Language model unavailable, using BM25: {_llm['last_error']}", flush=True)
         return reply
 
 
 @app.get("/health")
 def health():
-    return {"ok": True, "llm": {"model": DEEPSEEK_MODEL, "key_set": bool(DEEPSEEK_KEY), **_llm}}
+    return {"ok": True, "llm": {"model": LLM_MODEL, "key_set": bool(LLM_KEY), **_llm}}
 
 
 @app.post("/chat")
