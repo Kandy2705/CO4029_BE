@@ -53,7 +53,7 @@ jobs:
           cp ChatbotService/app.py package/
           pip install --only-binary=:all: --target package/.packages -r ChatbotService/requirements.txt
 
-      # Secrets (SUPABASE_SERVICE_ROLE_KEY, CHATBOT_API_KEY, LLM_API_KEY) are set once in the Azure Portal, never here.
+      # Secrets (SUPABASE_SERVICE_ROLE_KEY, CHATBOT_API_KEY, LLM_API_KEY, JINA_API_KEY) are set once in the Azure Portal, never here.
       - name: Configure runtime
         run: |
           rg=$(az webapp list --query "[?name=='ar-agentic-chatbot'].resourceGroup | [0]" -o tsv)

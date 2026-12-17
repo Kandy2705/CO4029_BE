@@ -2,7 +2,11 @@
 
 Trả lời câu hỏi của trợ lý trong app từ dữ liệu trên trang quản trị theo kiểu **RAG** (truy xuất rồi sinh câu trả lời):
 
-1. **Truy xuất:** câu hỏi được so khớp bằng BM25 ([rank_bm25](https://github.com/dorianbrown/rank_bm25)) với các câu hỏi hỗ trợ đã có trả lời, các tòa nhà (tên + "Mô tả") và các phòng. `TOP_K` (mặc định 5) đoạn khớp nhất có điểm dương là ngữ cảnh.
+1. **Truy xuất lai (hybrid):** câu hỏi được so với các câu hỏi hỗ trợ đã có trả lời, các tòa nhà (tên + "Mô tả") và các phòng theo hai cách:
+   - BM25 ([rank_bm25](https://github.com/dorianbrown/rank_bm25)) theo từ, đã bỏ dấu: các mục có điểm dương;
+   - tìm theo nghĩa bằng vector của Jina (`JINA_MODEL`, mặc định `jina-embeddings-v3`, 1024 chiều): các mục có độ tương đồng cosine với câu hỏi từ `MIN_SIMILARITY` (mặc định 0,35) trở lên.
+
+   Hai danh sách được gộp bằng Reciprocal Rank Fusion: điểm = Σ trọng số / (`RRF_K` + thứ hạng), `RRF_K` = 60, trọng số `BM25_WEIGHT` = `VECTOR_WEIGHT` = 1. `TOP_K` (mặc định 5) mục đứng đầu là ngữ cảnh. Vector của dữ liệu được giữ trong bộ nhớ, chỉ mục mới hoặc vừa sửa mới được gửi lại cho Jina. Chưa đặt `JINA_API_KEY` hoặc Jina lỗi thì chỉ dùng BM25.
 2. **Sinh câu trả lời:** câu hỏi và ngữ cảnh được gửi tới mô hình ngôn ngữ qua API tương thích OpenAI với chỉ dẫn chỉ trả lời dựa trên ngữ cảnh. Mặc định dùng Groq (`LLM_URL=https://api.groq.com/openai/v1`, gói miễn phí) với model `LLM_MODEL=openai/gpt-oss-120b`, suy luận ở mức `low` và không trả phần suy luận về.
 
 Không có ngữ cảnh thì trả câu hướng dẫn, không gọi mô hình. Chưa đặt `LLM_API_KEY`, hoặc mô hình lỗi, vượt giới hạn lượt gọi (gói miễn phí của Groq: 10 lượt/phút, 100 lượt/ngày) hay quá `LLM_TIMEOUT` giây (mặc định 8, vì ứng dụng chỉ chờ 15 giây), thì trả câu khớp nhất của BM25 như trước (nếu chứa ít nhất một nửa số từ có nghĩa của câu hỏi), nên trợ lý luôn có câu trả lời.
@@ -14,7 +18,7 @@ Backend gọi `POST /chat?format=tmp` (header `X-API-Key`, body `{message, histo
 ```bash
 pip install -r requirements.txt pytest
 python -m pytest -q
-SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... CHATBOT_API_KEY=... LLM_API_KEY=... uvicorn app:app --reload
+SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... CHATBOT_API_KEY=... LLM_API_KEY=... JINA_API_KEY=... uvicorn app:app --reload
 ```
 
 ## Triển khai (Azure Web App `ar-agentic-chatbot`, Linux, Python 3.12)
@@ -23,7 +27,7 @@ Workflow `.github/workflows/chatbot.yml` chạy test rồi deploy mỗi khi `Cha
 
 Cấu hình một lần trên Azure Portal (không đưa vào Git):
 
-- Web App `ar-agentic-chatbot`: `SUPABASE_SERVICE_ROLE_KEY`, `CHATBOT_API_KEY` (một chuỗi ngẫu nhiên dài), `LLM_API_KEY` (khóa API tạo ở console.groq.com).
+- Web App `ar-agentic-chatbot`: `SUPABASE_SERVICE_ROLE_KEY`, `CHATBOT_API_KEY` (một chuỗi ngẫu nhiên dài), `LLM_API_KEY` (khóa API tạo ở console.groq.com), `JINA_API_KEY` (khóa API tạo ở jina.ai).
 - Web App `ar-agentic` (Backend): `ChatbotUrl=https://<địa chỉ ar-agentic-chatbot>`, `ChatbotApiKey` = cùng chuỗi `CHATBOT_API_KEY`.
 
-`GET /health` cho biết model đang dùng, đã có khóa chưa (`key_set`) và lần gọi mô hình thành công hoặc lỗi gần nhất; không bao giờ trả khóa.
+`GET /health` cho biết model ngôn ngữ và model vector đang dùng, đã có khóa chưa (`key_set`), số vector đang giữ và lần gọi thành công hoặc lỗi gần nhất của từng dịch vụ; không bao giờ trả khóa.

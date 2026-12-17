@@ -1,8 +1,13 @@
 """Agentic AR assistant: answers campus questions from the data managed on the admin page.
 
 Retrieval-augmented generation (RAG):
-1. Retrieve: the question is matched with BM25 (rank_bm25) against the support questions that have an answer,
-   the buildings (name + "Mô tả") and the rooms. The best TOP_K matches with a positive score are the context.
+1. Retrieve (hybrid): the question is matched against the support questions that have an answer, the buildings
+   (name + "Mô tả") and the rooms in two ways:
+   - BM25 (rank_bm25) on words, accents removed: items with a positive score, best first;
+   - semantic search on Jina embeddings (jina-embeddings-v3, 1024 dimensions): items whose cosine similarity to the
+     question is at least MIN_SIMILARITY, best first.
+   The two rankings are fused with Reciprocal Rank Fusion, score = sum(weight / (RRF_K + rank)), and the TOP_K best
+   items are the context. Without JINA_API_KEY, or when Jina fails, only the BM25 ranking is used.
 2. Generate: the question and that context go to a language model through an OpenAI-compatible chat
    completions API (default: Groq, free plan, model openai/gpt-oss-120b), told to answer only from the context.
 Without LLM_API_KEY, or when the model fails, is rate limited or times out, the reply is the best BM25 match as before
@@ -20,6 +25,7 @@ import time
 import unicodedata
 
 import httpx
+import numpy as np
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 from rank_bm25 import BM25Okapi
@@ -35,6 +41,15 @@ LLM_URL = os.environ.get("LLM_URL", "https://api.groq.com/openai/v1").rstrip("/"
 LLM_MODEL = os.environ.get("LLM_MODEL", "openai/gpt-oss-120b")
 LLM_REASONING_EFFORT = os.environ.get("LLM_REASONING_EFFORT", "low")  # gpt-oss reasons before answering; keep it short
 LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "8"))  # the app gives up after 15 s
+JINA_KEY = os.environ.get("JINA_API_KEY", "")
+JINA_URL = os.environ.get("JINA_URL", "https://api.jina.ai/v1/embeddings")
+JINA_MODEL = os.environ.get("JINA_MODEL", "jina-embeddings-v3")
+EMBED_TIMEOUT = float(os.environ.get("EMBED_TIMEOUT", "4"))  # with LLM_TIMEOUT stays under the app's 15 s
+EMBED_BATCH = 64
+MIN_SIMILARITY = float(os.environ.get("MIN_SIMILARITY", "0.35"))
+RRF_K = int(os.environ.get("RRF_K", "60"))
+BM25_WEIGHT = float(os.environ.get("BM25_WEIGHT", "1.0"))
+VECTOR_WEIGHT = float(os.environ.get("VECTOR_WEIGHT", "1.0"))
 
 # Question words that say nothing about the topic (accents removed).
 STOPWORDS = set(
@@ -124,6 +139,17 @@ def build_documents() -> list[tuple[str, str, str]]:
 
 _cache: dict = {"at": 0.0, "docs": [], "bm25": None}
 _llm: dict = {"last_error": None, "last_ok": None}  # what /health reports about the model (never the key)
+_embedding: dict = {"last_error": None, "last_ok": None}  # same for Jina
+_vectors: dict[str, np.ndarray] = {}  # context line -> embedding; only new or edited items are embedded again
+
+
+def now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def failure(error: Exception) -> str:
+    status = getattr(getattr(error, "response", None), "status_code", None)
+    return f"{type(error).__name__}{f' {status}' if status else ''} at {now()}"
 
 
 def index():
@@ -133,19 +159,73 @@ def index():
     return _cache["docs"], _cache["bm25"]
 
 
+def embed(texts: list[str], task: str) -> np.ndarray:
+    """Unit-length Jina embeddings of the texts, one row each; raises on any failure."""
+    rows = []
+    for start in range(0, len(texts), EMBED_BATCH):
+        batch = texts[start : start + EMBED_BATCH]
+        response = httpx.post(
+            JINA_URL,
+            headers={"Authorization": f"Bearer {JINA_KEY}"},
+            json={"model": JINA_MODEL, "task": task, "normalized": True, "embedding_type": "float", "input": batch},
+            timeout=EMBED_TIMEOUT,
+        )
+        response.raise_for_status()
+        data = sorted(response.json()["data"], key=lambda d: d["index"])
+        if len(data) != len(batch):
+            raise ValueError("embedding count mismatch")
+        rows.extend(d["embedding"] for d in data)
+    matrix = np.asarray(rows, dtype=np.float32)
+    return matrix / np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+
+
+def semantic_ranking(message: str, docs: list) -> list[int]:
+    """Items whose embedding is close to the question's (cosine >= MIN_SIMILARITY), best first; [] if Jina fails."""
+    if not JINA_KEY or not docs:
+        return []
+    try:
+        lines = [doc[2] for doc in docs]
+        missing = [line for line in dict.fromkeys(lines) if line not in _vectors]
+        if missing:
+            _vectors.update(zip(missing, embed(missing, "retrieval.passage")))
+        for stale in set(_vectors) - set(lines):  # items deleted or edited on the admin page
+            del _vectors[stale]
+        query = embed([message], "retrieval.query")[0]
+        similarity = np.stack([_vectors[line] for line in lines]) @ query
+        _embedding["last_ok"] = now()
+    except Exception as error:  # Jina down, slow, rate limited or malformed: BM25 alone
+        _embedding["last_error"] = failure(error)
+        print(f"Jina unavailable, using BM25 only: {_embedding['last_error']}", flush=True)
+        return []
+    order = np.argsort(-similarity, kind="stable")
+    return [int(i) for i in order if similarity[i] >= MIN_SIMILARITY]
+
+
+def rrf(rankings: list[list[int]], weights: list[float]) -> list[int]:
+    """Reciprocal Rank Fusion: each item scores sum(weight / (RRF_K + rank)) over the rankings it is in (rank from 1)."""
+    score: dict[int, float] = {}
+    for ranking, weight in zip(rankings, weights):
+        for rank, item in enumerate(ranking, start=1):
+            score[item] = score.get(item, 0.0) + weight / (RRF_K + rank)
+    return sorted(score, key=lambda item: score[item], reverse=True)
+
+
 def retrieve(message: str) -> tuple[str, list[str]]:
-    """The BM25 reply (or FALLBACK) and the context lines of the TOP_K best matches with a positive score."""
+    """The BM25 reply (or FALLBACK) and the context lines of the TOP_K best items after fusing BM25 and Jina."""
     docs, bm25 = index()
-    words = [w for w in tokenize(message) if w not in STOPWORDS]
-    if not docs or not words:
+    if not docs:
         return FALLBACK, []
-    scores = bm25.get_scores(words)
-    ranked = sorted(range(len(docs)), key=lambda i: scores[i], reverse=True)
-    best = ranked[0]
-    matched = set(tokenize(docs[best][0]))
-    coverage = sum(w in matched for w in words) / len(words)
-    reply = docs[best][1] if scores[best] > 0 and coverage >= MIN_COVERAGE else FALLBACK
-    return reply, [docs[i][2] for i in ranked[:TOP_K] if scores[i] > 0]
+    words = [w for w in tokenize(message) if w not in STOPWORDS]
+    reply, lexical = FALLBACK, []
+    if words:
+        scores = bm25.get_scores(words)
+        lexical = [i for i in sorted(range(len(docs)), key=lambda i: scores[i], reverse=True) if scores[i] > 0]
+        if lexical:
+            matched = set(tokenize(docs[lexical[0]][0]))
+            if sum(w in matched for w in words) / len(words) >= MIN_COVERAGE:
+                reply = docs[lexical[0]][1]
+    fused = rrf([lexical, semantic_ranking(message, docs)], [BM25_WEIGHT, VECTOR_WEIGHT])
+    return reply, [docs[i][2] for i in fused[:TOP_K]]
 
 
 def generate(message: str, context: list[str]) -> str:
@@ -180,20 +260,21 @@ def answer(message: str) -> str:
         return reply
     try:
         text = generate(message, context)
-        _llm["last_ok"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _llm["last_ok"] = now()
         return text
     except Exception as error:  # model down, slow, rate limited or malformed: keep the BM25 reply
-        status = getattr(getattr(error, "response", None), "status_code", None)
-        _llm["last_error"] = f"{type(error).__name__}{f' {status}' if status else ''} at " + time.strftime(
-            "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
-        )
+        _llm["last_error"] = failure(error)
         print(f"Language model unavailable, using BM25: {_llm['last_error']}", flush=True)
         return reply
 
 
 @app.get("/health")
 def health():
-    return {"ok": True, "llm": {"model": LLM_MODEL, "key_set": bool(LLM_KEY), **_llm}}
+    return {
+        "ok": True,
+        "llm": {"model": LLM_MODEL, "key_set": bool(LLM_KEY), **_llm},
+        "embedding": {"model": JINA_MODEL, "key_set": bool(JINA_KEY), "cached": len(_vectors), **_embedding},
+    }
 
 
 @app.post("/chat")
