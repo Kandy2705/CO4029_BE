@@ -1,7 +1,7 @@
 import os
 
 os.environ["CHATBOT_API_KEY"] = "test-key"
-os.environ.pop("DEEPSEEK_API_KEY", None)
+os.environ.pop("LLM_API_KEY", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -33,7 +33,7 @@ TABLES = {
 def setup_function():
     bot.fetch = lambda table, select: TABLES[table]
     bot._cache.update(at=0.0, docs=[], bm25=None)
-    bot.DEEPSEEK_KEY = ""
+    bot.LLM_KEY = ""
 
 
 client = TestClient(bot.app)
@@ -72,8 +72,8 @@ def test_falls_back_when_nothing_matches():
     assert reply("???") == bot.FALLBACK
 
 
-class FakeDeepSeek:
-    """Stands in for httpx.post to the DeepSeek API and records what was sent."""
+class FakeModel:
+    """Stands in for httpx.post to the language model API and records what was sent."""
 
     def __init__(self, reply="Tòa B9 nằm ở cơ sở 1.", fail=None):
         self.reply, self.fail, self.calls = reply, fail, []
@@ -86,59 +86,59 @@ class FakeDeepSeek:
         return httpx.Response(200, json={"choices": [{"message": {"content": self.reply}}]}, request=request)
 
 
-def use_deepseek(monkeypatch, fake):
-    bot.DEEPSEEK_KEY = "sk-test"
+def use_model(monkeypatch, fake):
+    bot.LLM_KEY = "gsk-test"
     monkeypatch.setattr(bot.httpx, "post", fake)
     return fake
 
 
-def test_deepseek_answers_from_the_retrieved_context(monkeypatch):
-    fake = use_deepseek(monkeypatch, FakeDeepSeek())
+def test_model_answers_from_the_retrieved_context(monkeypatch):
+    fake = use_model(monkeypatch, FakeModel())
     assert reply("Tòa B9 ở đâu?") == "Tòa B9 nằm ở cơ sở 1."
     sent = fake.calls[0]
-    assert sent["url"] == "https://api.deepseek.com/chat/completions"
-    assert sent["headers"]["Authorization"] == "Bearer sk-test"
-    assert sent["json"]["model"] == "deepseek-flash"
-    assert sent["json"]["thinking"] == {"type": "disabled"}
+    assert sent["url"] == "https://api.groq.com/openai/v1/chat/completions"
+    assert sent["headers"]["Authorization"] == "Bearer gsk-test"
+    assert sent["json"]["model"] == "openai/gpt-oss-120b"
+    assert sent["json"]["reasoning_effort"] == "low" and sent["json"]["include_reasoning"] is False
     system, user = sent["json"]["messages"]
     assert system["role"] == "system" and "Chỉ trả lời dựa trên phần DỮ LIỆU" in system["content"]
     assert "Tòa B9: Dãy nhà B9, cơ sở 1." in user["content"] and user["content"].endswith("CÂU HỎI: Tòa B9 ở đâu?")
 
 
-def test_support_answers_reach_deepseek_with_their_question(monkeypatch):
-    fake = use_deepseek(monkeypatch, FakeDeepSeek("Bạn hãy kiểm tra quyền camera."))
+def test_support_answers_reach_the_model_with_their_question(monkeypatch):
+    fake = use_model(monkeypatch, FakeModel("Bạn hãy kiểm tra quyền camera."))
     reply("ung dung khong hien mui ten")
     assert "Hỏi: Ứng dụng AR không hiển thị mũi tên" in fake.calls[0]["json"]["messages"][1]["content"]
 
 
 def test_context_is_limited_to_the_best_matches(monkeypatch):
-    fake = use_deepseek(monkeypatch, FakeDeepSeek())
+    fake = use_model(monkeypatch, FakeModel())
     monkeypatch.setattr(bot, "TOP_K", 1)
     reply("B9-104")
     lines = [l for l in fake.calls[0]["json"]["messages"][1]["content"].splitlines() if l.startswith("- ")]
     assert len(lines) == 1 and "B9-104" in lines[0]
 
 
-def test_no_deepseek_call_when_nothing_is_retrieved(monkeypatch):
-    fake = use_deepseek(monkeypatch, FakeDeepSeek())
+def test_no_model_call_when_nothing_is_retrieved(monkeypatch):
+    fake = use_model(monkeypatch, FakeModel())
     assert reply("giá vé xem phim hôm nay") == bot.FALLBACK
     assert fake.calls == []
 
 
-def test_falls_back_to_bm25_when_deepseek_fails(monkeypatch):
+def test_falls_back_to_bm25_when_the_model_fails(monkeypatch):
     for error in (httpx.ConnectTimeout("slow"), httpx.ConnectError("down")):
-        use_deepseek(monkeypatch, FakeDeepSeek(fail=error))
+        use_model(monkeypatch, FakeModel(fail=error))
         assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")
 
 
 def test_falls_back_to_bm25_on_an_error_status_or_empty_reply(monkeypatch):
-    def out_of_credit(url, headers, json, timeout):
-        return httpx.Response(402, json={"error": "Insufficient Balance"}, request=httpx.Request("POST", url))
+    def rate_limited(url, headers, json, timeout):
+        return httpx.Response(429, json={"error": "Rate limit reached"}, request=httpx.Request("POST", url))
 
-    use_deepseek(monkeypatch, out_of_credit)
+    use_model(monkeypatch, rate_limited)
     assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")
     health = client.get("/health").json()["llm"]
-    assert health["key_set"] and health["last_error"].startswith("HTTPStatusError 402")
-    assert "sk-test" not in str(health)
-    use_deepseek(monkeypatch, FakeDeepSeek("   "))
+    assert health["key_set"] and health["last_error"].startswith("HTTPStatusError 429")
+    assert "gsk-test" not in str(health)
+    use_model(monkeypatch, FakeModel("   "))
     assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")
