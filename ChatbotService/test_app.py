@@ -98,7 +98,8 @@ def test_deepseek_answers_from_the_retrieved_context(monkeypatch):
     sent = fake.calls[0]
     assert sent["url"] == "https://api.deepseek.com/chat/completions"
     assert sent["headers"]["Authorization"] == "Bearer sk-test"
-    assert sent["json"]["model"] == "deepseek-chat"
+    assert sent["json"]["model"] == "deepseek-flash"
+    assert sent["json"]["thinking"] == {"type": "disabled"}
     system, user = sent["json"]["messages"]
     assert system["role"] == "system" and "Chỉ trả lời dựa trên phần DỮ LIỆU" in system["content"]
     assert "Tòa B9: Dãy nhà B9, cơ sở 1." in user["content"] and user["content"].endswith("CÂU HỎI: Tòa B9 ở đâu?")

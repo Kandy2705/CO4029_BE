@@ -32,7 +32,7 @@ MIN_COVERAGE = float(os.environ.get("MIN_COVERAGE", "0.5"))
 TOP_K = int(os.environ.get("TOP_K", "5"))
 DEEPSEEK_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 DEEPSEEK_URL = os.environ.get("DEEPSEEK_URL", "https://api.deepseek.com").rstrip("/")
-DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
+DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
 LLM_TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "8"))  # the app gives up after 15 s
 
 # Question words that say nothing about the topic (accents removed).
@@ -158,6 +158,7 @@ def generate(message: str, context: list[str]) -> str:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": f"DỮ LIỆU:\n{data}\n\nCÂU HỎI: {message}"},
             ],
+            "thinking": {"type": "disabled"},  # thinking mode is on by default and too slow for a chat reply
             "temperature": 0.2,
             "max_tokens": 300,
         },
