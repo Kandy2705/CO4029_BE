@@ -137,5 +137,8 @@ def test_falls_back_to_bm25_on_an_error_status_or_empty_reply(monkeypatch):
 
     use_deepseek(monkeypatch, out_of_credit)
     assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")
+    health = client.get("/health").json()["llm"]
+    assert health["key_set"] and health["last_error"].startswith("HTTPStatusError 402")
+    assert "sk-test" not in str(health)
     use_deepseek(monkeypatch, FakeDeepSeek("   "))
     assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")
