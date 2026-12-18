@@ -211,8 +211,8 @@ def test_items_below_the_similarity_threshold_are_not_context(monkeypatch):
     assert reply("giá vé xem phim hôm nay") == bot.FALLBACK
     assert fake.chats == []  # nothing retrieved by either method, so no model call
     health = client.get("/health").json()["embedding"]
-    assert health["last_matches"] == 0 and health["min_similarity"] == 0.35
-    assert len(health["last_top_similarity"]) == 3 and max(health["last_top_similarity"]) < 0.35
+    assert health["last_matches"] == 0 and health["min_similarity"] == 0.25
+    assert len(health["last_top_similarity"]) == 3 and max(health["last_top_similarity"]) < 0.25
     assert "phim" not in str(health)  # numbers only, never the question
 
 
