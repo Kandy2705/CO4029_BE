@@ -17,7 +17,8 @@ Navigation: a request for directions ("chỉ đường tới B9", "dẫn tôi đ
 rules, without calling the model. The destination is a room or building named in the question, else the one building
 whose own description states it outright ("Dãy nhà B9, nơi đặt Khoa Môi trường..." for "đường tới khoa môi trường").
 The reply then carries "navigation" and the app shows a "Chỉ đường" button that opens AR guidance there. A request
-whose destination is not found is answered as any other question.
+whose destination is not found gets NAVIGATION_UNKNOWN, without the model (which could guess a building from a mere
+mention), unless it matches a support question ("không hiện mũi tên chỉ đường"), which is answered as usual.
 
 Contract used by the Backend (ChatbotApiService):
     POST /chat?format=tmp   header X-API-Key   body {message, history_id, user_id}
@@ -207,8 +208,9 @@ def building_place(building_id: str, name: str, about: str) -> dict:
     keys = [words]
     if len(words) > 1 and is_code(words[0]):
         keys.append(words[:1])  # "C1 - Xưởng" is also "C1"
-    label = f"tòa {name}" if words and is_code(words[0]) else name
-    return {"building_id": building_id, "building": name, "room": None, "label": label,
+    code = bool(words) and is_code(words[0])
+    return {"building_id": building_id, "building": name, "room": None,
+            "label": f"tòa {name}" if code else name, "label_en": f"building {name}" if code else name,
             "keys": keys, "about": tokenize(about)}
 
 
@@ -221,7 +223,7 @@ def room_place(building_id: str | None, building: str, code: str, name: str | No
         keys.append(tokenize(name))  # "Phòng B9-202", "Phòng máy PM5"; not "Phòng 509", which two buildings have
     shown = name.strip() if name and len(keys) > 1 + any(c.isalpha() for c in code) else f"phòng {full}"
     return {"building_id": building_id, "building": building, "room": full, "label": f"{shown} (tòa {building})",
-            "keys": [k for k in keys if k], "about": []}
+            "label_en": f"room {full} (building {building})", "keys": [k for k in keys if k], "about": []}
 
 
 def contains(words: list[str], part: list[str]) -> bool:
@@ -260,7 +262,8 @@ def find_destination(message: str, places: list[dict]) -> dict | None:
         code = re.fullmatch(r"([a-z]\d+[a-z]?)-([a-z0-9]+)", word)
         building = next((p for p in places if not p["room"] and [code.group(1)] in p["keys"]), None) if code else None
         if building:
-            return {**building, "room": word.upper(), "label": f"phòng {word.upper()} (tòa {building['building']})"}
+            return {**building, "room": word.upper(), "label": f"phòng {word.upper()} (tòa {building['building']})",
+                    "label_en": f"room {word.upper()} (building {building['building']})"}
     # The unit the request names, as stated in one building's description.
     start, end = 0, len(words)
     while start < end and words[start] in REQUEST_WORDS:
@@ -470,9 +473,15 @@ def navigate(message: str) -> tuple[str, dict] | None:
     place = find_destination(message, _cache["places"])
     if not place:
         return None
-    template = NAVIGATION_REPLY_EN if english else NAVIGATION_REPLY
     navigation = {k: place[k] for k in ("building_id", "building", "room", "label")}
-    return template.format(label=place["label"]), navigation
+    if english:
+        return NAVIGATION_REPLY_EN.format(label=place["label_en"]), navigation
+    return NAVIGATION_REPLY.format(label=place["label"]), navigation
+
+
+def is_support_answer(reply: str) -> bool:
+    """True when the BM25 reply is the answer to one of the support questions."""
+    return any(doc[1] == reply and doc[2].startswith("Hỏi:") for doc in _cache["docs"])
 
 
 def answer(message: str) -> tuple[str, str]:
@@ -482,8 +491,11 @@ def answer(message: str) -> tuple[str, str]:
     query = " ".join(w for w in tokenize(message) if w not in NAVIGATION_WORDS) if asks_directions else message
     reply, context = retrieve(query)
     retrieved = "guide" if reply == FALLBACK else "bm25"
-    if reply == FALLBACK and asks_directions:
-        reply = NAVIGATION_UNKNOWN  # asked for directions to a place the data does not have
+    if asks_directions and not is_support_answer(reply):
+        # Directions to a place no rule could find: say so instead of letting the model guess a building from a
+        # mention ("Xưởng C1 của Khoa Cơ khí" is not where the faculty is). A support answer that happens to say
+        # "chỉ đường" ("không hiện mũi tên chỉ đường") is still answered.
+        return NAVIGATION_UNKNOWN, "guide"
     if not LLM_KEY or not context:
         return reply, retrieved
     count(llm_calls=1)
