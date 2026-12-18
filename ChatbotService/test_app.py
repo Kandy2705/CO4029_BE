@@ -36,6 +36,7 @@ def setup_function():
     bot.LLM_KEY = ""
     bot.JINA_KEY = ""
     bot._vectors.clear()
+    bot.reset_usage()
 
 
 client = TestClient(bot.app)
@@ -253,3 +254,79 @@ def test_only_edited_items_are_embedded_again(monkeypatch):
     passages = [e["input"] for e in fake.embeds if e["task"] == "retrieval.passage"]
     assert len(passages) == 2 and passages[1] == ["Tòa B9: Dãy nhà B9, cơ sở 1, gần cổng Lý Thường Kiệt."]
     assert len(bot._vectors) == 5  # the old B9 text was dropped
+
+
+# --- Usage for the admin page (GET /stats) ---
+
+GROQ_HEADERS = {
+    "x-ratelimit-limit-requests": "1000", "x-ratelimit-remaining-requests": "987", "x-ratelimit-reset-requests": "1m26s",
+    "x-ratelimit-limit-tokens": "8000", "x-ratelimit-remaining-tokens": "7400", "x-ratelimit-reset-tokens": "4.5s",
+}
+
+
+def groq_reply(status=200):
+    def post(url, headers, json, timeout):
+        body = {"choices": [{"message": {"content": "Tòa B9 nằm ở cơ sở 1."}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 30}} if status == 200 else {"error": "limit"}
+        return httpx.Response(status, json=body, headers=GROQ_HEADERS, request=httpx.Request("POST", url))
+    return post
+
+
+def stats(key="test-key"):
+    return client.get("/stats", headers={"X-API-Key": key})
+
+
+def test_stats_need_the_api_key():
+    assert stats(key="wrong").status_code == 401
+    assert client.get("/stats").status_code == 401
+
+
+def test_stats_count_who_wrote_each_reply(monkeypatch):
+    reply("Tòa B9 ở đâu?")  # no model key: BM25
+    reply("giá vé xem phim hôm nay")  # nothing matches: the fallback text
+    use_model(monkeypatch, groq_reply())
+    reply("Tòa B9 ở đâu?")
+    body = stats().json()
+    assert body["answers"] == {"questions": 3, "model": 1, "bm25": 1, "guide": 1, "error": 0}
+    assert body["latency_ms"]["count"] == 3 and body["latency_ms"]["p95"] is not None
+    day = body["daily"][-1]
+    assert day["questions"] == 3 and day["model"] == 1 and day["llm_tokens"] == 150
+    assert body["config"]["items"] == 5 and body["config"]["min_similarity"] == 0.25
+
+
+def test_stats_report_tokens_and_groq_rate_limits(monkeypatch):
+    use_model(monkeypatch, groq_reply())
+    reply("Tòa B9 ở đâu?")
+    llm = stats().json()["llm"]
+    assert (llm["calls"], llm["failures"], llm["prompt_tokens"], llm["completion_tokens"]) == (1, 0, 120, 30)
+    limit = llm["rate_limit"]
+    assert limit["requests_remaining"] == 987 and limit["requests_limit"] == 1000
+    assert limit["tokens_remaining"] == 7400 and limit["tokens_reset"] == "4.5s"
+    assert "gsk-test" not in str(stats().json())
+
+
+def test_stats_keep_the_rate_limit_of_a_refused_call(monkeypatch):
+    use_model(monkeypatch, groq_reply(status=429))
+    assert reply("Tòa B9 ở đâu?").startswith("B9: Dãy nhà B9")
+    body = stats().json()
+    assert body["llm"]["failures"] == 1 and body["llm"]["rate_limit"]["requests_remaining"] == 987
+    assert body["answers"]["bm25"] == 1
+
+
+def test_stats_count_embedding_tokens(monkeypatch):
+    class WithUsage(FakeJina):
+        def __call__(self, url, headers, json, timeout):
+            response = super().__call__(url, headers, json, timeout)
+            body = response.json()
+            body["usage"] = {"total_tokens": 10 * len(json["input"])}
+            return httpx.Response(200, json=body, request=response.request)
+
+    use_jina(monkeypatch, WithUsage(), llm=False)
+    reply("Chỗ nào mượn sách vậy?")
+    embedding = stats().json()["embedding"]
+    assert embedding["calls"] == 2 and embedding["tokens"] == 60  # 5 items + 1 question
+
+
+def test_stats_never_hold_a_question():
+    reply("câu hỏi riêng tư số 12345")
+    assert "12345" not in str(stats().json())

@@ -16,6 +16,8 @@ Without LLM_API_KEY, or when the model fails, is rate limited or times out, the 
 Contract used by the Backend (ChatbotApiService):
     POST /chat?format=tmp   header X-API-Key   body {message, history_id, user_id}
     -> {"type": "text", "content": {"role": "assistant", "content": "<reply>"}}
+    GET /stats              header X-API-Key   -> usage since start (counts, tokens, Groq rate limits, latency)
+Usage is kept in memory and starts over when the service restarts; it never contains a question or an answer.
 """
 
 import hmac
@@ -23,6 +25,8 @@ import os
 import re
 import time
 import unicodedata
+from collections import deque
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import numpy as np
@@ -142,6 +146,58 @@ _llm: dict = {"last_error": None, "last_ok": None}  # what /health reports about
 _embedding: dict = {"last_error": None, "last_ok": None}  # same for Jina
 _vectors: dict[str, np.ndarray] = {}  # context line -> embedding; only new or edited items are embedded again
 
+# Usage since start, for the admin page (GET /stats). Counts and numbers only, never a question or an answer.
+ICT = timezone(timedelta(hours=7))
+DAYS_KEPT = 14
+OUTCOMES = ("model", "bm25", "guide", "error")  # who wrote the reply: the language model, BM25, the fallback text
+RATE_LIMIT_HEADERS = {  # sent by Groq with every reply: requests per day, tokens per minute
+    "requests_limit": "x-ratelimit-limit-requests",
+    "requests_remaining": "x-ratelimit-remaining-requests",
+    "requests_reset": "x-ratelimit-reset-requests",
+    "tokens_limit": "x-ratelimit-limit-tokens",
+    "tokens_remaining": "x-ratelimit-remaining-tokens",
+    "tokens_reset": "x-ratelimit-reset-tokens",
+}
+_usage: dict = {}
+_daily: dict[str, dict] = {}
+_latencies: deque = deque(maxlen=500)
+_rate_limit: dict = {}
+
+
+def reset_usage():
+    _usage.clear()
+    _usage.update(started_at=now(), questions=0, **{o: 0 for o in OUTCOMES}, llm_calls=0, llm_failures=0,
+                  llm_prompt_tokens=0, llm_completion_tokens=0, embedding_calls=0, embedding_tokens=0)
+    _daily.clear()
+    _latencies.clear()
+    _rate_limit.clear()
+
+
+def today() -> dict:
+    day = datetime.now(ICT).strftime("%Y-%m-%d")
+    if day not in _daily:
+        _daily[day] = {"date": day, "questions": 0, **{o: 0 for o in OUTCOMES}, "llm_tokens": 0, "embedding_tokens": 0}
+        for old in sorted(_daily)[:-DAYS_KEPT]:
+            del _daily[old]
+    return _daily[day]
+
+
+def count(**amounts: int):
+    day = today()
+    for name, amount in amounts.items():
+        _usage[name] = _usage.get(name, 0) + amount
+        daily = {"llm_prompt_tokens": "llm_tokens", "llm_completion_tokens": "llm_tokens"}.get(name, name)
+        if daily in day:
+            day[daily] += amount
+
+
+def record_rate_limit(response: httpx.Response):
+    values = {name: response.headers.get(header) for name, header in RATE_LIMIT_HEADERS.items()}
+    if any(v is not None for v in values.values()):
+        for name, value in values.items():
+            _rate_limit[name] = int(value) if value is not None and value.isdigit() else value
+        _rate_limit["updated_at"] = now()
+
 
 def now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -150,6 +206,9 @@ def now() -> str:
 def failure(error: Exception) -> str:
     status = getattr(getattr(error, "response", None), "status_code", None)
     return f"{type(error).__name__}{f' {status}' if status else ''} at {now()}"
+
+
+reset_usage()
 
 
 def index():
@@ -171,7 +230,9 @@ def embed(texts: list[str], task: str) -> np.ndarray:
             timeout=EMBED_TIMEOUT,
         )
         response.raise_for_status()
-        data = sorted(response.json()["data"], key=lambda d: d["index"])
+        body = response.json()
+        count(embedding_calls=1, embedding_tokens=int((body.get("usage") or {}).get("total_tokens") or 0))
+        data = sorted(body["data"], key=lambda d: d["index"])
         if len(data) != len(batch):
             raise ValueError("embedding count mismatch")
         rows.extend(d["embedding"] for d in data)
@@ -251,25 +312,34 @@ def generate(message: str, context: list[str]) -> str:
         },
         timeout=LLM_TIMEOUT,
     )
+    record_rate_limit(response)  # also on 429, so the admin page shows the quota is used up
     response.raise_for_status()
-    text = response.json()["choices"][0]["message"]["content"].strip()
+    body = response.json()
+    used = body.get("usage") or {}
+    count(llm_prompt_tokens=int(used.get("prompt_tokens") or 0),
+          llm_completion_tokens=int(used.get("completion_tokens") or 0))
+    text = body["choices"][0]["message"]["content"].strip()
     if not text:
         raise ValueError("empty reply")
     return text
 
 
-def answer(message: str) -> str:
+def answer(message: str) -> tuple[str, str]:
+    """The reply and who wrote it: "model", "bm25" or "guide" (the fallback text)."""
     reply, context = retrieve(message)
+    retrieved = "guide" if reply == FALLBACK else "bm25"
     if not LLM_KEY or not context:
-        return reply
+        return reply, retrieved
+    count(llm_calls=1)
     try:
         text = generate(message, context)
         _llm["last_ok"] = now()
-        return text
+        return text, "model"
     except Exception as error:  # model down, slow, rate limited or malformed: keep the BM25 reply
+        count(llm_failures=1)
         _llm["last_error"] = failure(error)
         print(f"Language model unavailable, using BM25: {_llm['last_error']}", flush=True)
-        return reply
+        return reply, retrieved
 
 
 @app.get("/health")
@@ -286,8 +356,52 @@ def health():
 def chat(request: ChatRequest, x_api_key: str = Header(default="")):
     if not API_KEY or not hmac.compare_digest(x_api_key, API_KEY):
         raise HTTPException(status_code=401, detail="Invalid API key")
+    started = time.perf_counter()
     try:
-        reply = answer(request.message)
+        reply, outcome = answer(request.message)
     except httpx.HTTPError:
+        count(questions=1, error=1)
         raise HTTPException(status_code=503, detail="Campus data unavailable")
+    _latencies.append((time.perf_counter() - started) * 1000)
+    count(questions=1, **{outcome: 1})
     return {"type": "text", "content": {"role": "assistant", "content": reply}}
+
+
+def percentile(values: list[float], share: float) -> float:
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(share * len(ordered)))]
+
+
+@app.get("/stats")
+def stats(x_api_key: str = Header(default="")):
+    """Usage since start for the admin page; the Backend calls it with the same key as /chat."""
+    if not API_KEY or not hmac.compare_digest(x_api_key, API_KEY):
+        raise HTTPException(status_code=401, detail="Invalid API key")
+    latencies = list(_latencies)
+    return {
+        "started_at": _usage["started_at"],
+        "now": now(),
+        "config": {
+            "llm_model": LLM_MODEL, "embedding_model": JINA_MODEL, "top_k": TOP_K, "min_similarity": MIN_SIMILARITY,
+            "rrf_k": RRF_K, "llm_timeout": LLM_TIMEOUT, "embedding_timeout": EMBED_TIMEOUT,
+            "cache_seconds": CACHE_SECONDS, "items": len(_cache["docs"]),
+        },
+        "llm": {
+            "key_set": bool(LLM_KEY), **_llm, "calls": _usage["llm_calls"], "failures": _usage["llm_failures"],
+            "prompt_tokens": _usage["llm_prompt_tokens"], "completion_tokens": _usage["llm_completion_tokens"],
+            "rate_limit": dict(_rate_limit) or None,
+        },
+        "embedding": {
+            "key_set": bool(JINA_KEY), "cached": len(_vectors), **_embedding,
+            "calls": _usage["embedding_calls"], "tokens": _usage["embedding_tokens"],
+        },
+        "answers": {"questions": _usage["questions"], **{o: _usage[o] for o in OUTCOMES}},
+        "latency_ms": {
+            "count": len(latencies),
+            "avg": round(sum(latencies) / len(latencies)) if latencies else None,
+            "p50": round(percentile(latencies, 0.5)) if latencies else None,
+            "p95": round(percentile(latencies, 0.95)) if latencies else None,
+            "max": round(max(latencies)) if latencies else None,
+        },
+        "daily": [_daily[day] for day in sorted(_daily)],
+    }

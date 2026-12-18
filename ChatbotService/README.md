@@ -31,3 +31,5 @@ Cấu hình một lần trên Azure Portal (không đưa vào Git):
 - Web App `ar-agentic` (Backend): `ChatbotUrl=https://<địa chỉ ar-agentic-chatbot>`, `ChatbotApiKey` = cùng chuỗi `CHATBOT_API_KEY`.
 
 `GET /health` cho biết model ngôn ngữ và model vector đang dùng, đã có khóa chưa (`key_set`), số vector đang giữ và lần gọi thành công hoặc lỗi gần nhất của từng dịch vụ; không bao giờ trả khóa.
+
+`GET /stats` (cần header `X-API-Key` như `/chat`) trả số liệu từ lần khởi động gần nhất cho trang quản trị: số câu hỏi theo người viết câu trả lời (mô hình, BM25, câu hướng dẫn, lỗi), số lượt gọi và token của Groq và Jina, hạn mức Groq đọc từ header `x-ratelimit-*` (lượt gọi còn lại trong ngày, token còn lại trong phút), thời gian xử lý và tổng theo ngày (giờ Việt Nam, 14 ngày). Số liệu nằm trong bộ nhớ nên về 0 khi dịch vụ khởi động lại, và không chứa câu hỏi hay câu trả lời. Backend đọc nó qua `GET /api/v1/admin/chatbot/status` (chỉ Admin).

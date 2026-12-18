@@ -56,4 +56,21 @@ public class ChatbotApiService
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<ChatbotApiResponse>())!;
     }
+
+    public bool IsConfigured => _isConfigured;
+
+    /// <summary>
+    /// Usage of the assistant since it started (GET /stats: counts, tokens, Groq rate limits, latency),
+    /// or null when the chatbot is not configured. Throws when the service cannot be reached.
+    /// </summary>
+    public async Task<JsonElement?> GetStatsAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_isConfigured)
+            return null;
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/stats");
+        request.Headers.Add("X-API-Key", _apiKey);
+        using var response = await _httpClient!.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken);
+    }
 }

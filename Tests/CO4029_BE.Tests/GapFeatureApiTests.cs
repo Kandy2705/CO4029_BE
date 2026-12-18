@@ -179,7 +179,8 @@ public class GapFeatureApiTests : IClassFixture<GapFeatureApiTests.Factory>
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var paths = (await Body(response)).GetProperty("paths");
         foreach (var route in new[] { "/api/v1/navigation/logs", "/api/v1/admin/statistics/navigation", "/api/v1/events/upcoming",
-                     "/api/v1/change-requests/{id}/review", "/api/v1/admin/area-assignments", "/api/v1/guest/chat" })
+                     "/api/v1/change-requests/{id}/review", "/api/v1/admin/area-assignments", "/api/v1/guest/chat",
+                     "/api/v1/admin/chatbot/status" })
             Assert.True(paths.TryGetProperty(route, out _), route);
     }
 }
