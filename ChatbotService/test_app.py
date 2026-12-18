@@ -411,7 +411,7 @@ def test_directions_in_english():
     use_places()
     body = chat("Take me to B9 please")
     assert body["navigation"]["building"] == "B9"
-    assert body["content"]["content"] == bot.NAVIGATION_REPLY_EN.format(label="tòa B9")
+    assert body["content"]["content"] == bot.NAVIGATION_REPLY_EN.format(label="building B9")
 
 
 def test_directions_to_an_unknown_place_say_so_without_a_button():
@@ -435,3 +435,16 @@ def test_the_prompt_asks_for_explicit_locations_and_the_users_language():
     prompt = bot.SYSTEM_PROMPT
     assert "khẳng định rõ" in prompt and "Xưởng Cơ khí C1" in prompt
     assert "tiếng Anh" in prompt and "Chỉ trả lời dựa trên phần DỮ LIỆU" in prompt
+
+
+def test_unknown_directions_never_reach_the_model_but_support_answers_do(monkeypatch):
+    use_places()
+    fake = FakeModel(reply="Khoa Cơ khí nằm ở Tòa C1.")
+    use_model(monkeypatch, fake)
+    body = chat("chỉ đường tới khoa cơ khí")
+    assert body["navigation"] is None
+    assert body["content"]["content"] == bot.NAVIGATION_UNKNOWN, "no guess from 'Xưởng C1 của Khoa Cơ khí'"
+    assert fake.calls == []
+    # The support question mentions "chỉ đường" and is still answered.
+    assert chat("Ứng dụng AR không hiển thị mũi tên chỉ đường thì sao")["navigation"] is None
+    assert len(fake.calls) == 1
