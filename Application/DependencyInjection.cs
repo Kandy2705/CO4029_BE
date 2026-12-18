@@ -35,6 +35,7 @@ namespace CO4029_BE.Application
             services.AddScoped<CampusEventService>();
             services.AddScoped<AreaAssignmentService>();
             services.AddScoped<GuestChatService>();
+            services.AddScoped<ChatbotMonitorService>();
             services.AddSingleton<IErrorLogWriter, ErrorLogWriter>();
             services.AddScoped<EmailService>();
             services.AddScoped<IOtpMailer>(provider => provider.GetRequiredService<EmailService>());

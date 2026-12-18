@@ -260,3 +260,12 @@ public class GuestChatResponse
 {
     public string Reply { get; set; } = string.Empty;
 }
+
+/// <summary>The assistant service as seen from the Backend; <see cref="Stats"/> is its GET /stats body as is.</summary>
+public class ChatbotStatusResponse
+{
+    public bool Configured { get; set; }
+    public bool Reachable { get; set; }
+    public string? Error { get; set; }
+    public System.Text.Json.JsonElement? Stats { get; set; }
+}
