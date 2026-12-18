@@ -259,6 +259,9 @@ public class MyAreasResponse
 public class GuestChatResponse
 {
     public string Reply { get; set; } = string.Empty;
+
+    /// <summary>The place the app can guide to when the question asked for directions; null otherwise.</summary>
+    public ChatNavigationResponse? Navigation { get; set; }
 }
 
 /// <summary>The assistant service as seen from the Backend; <see cref="Stats"/> is its GET /stats body as is.</summary>

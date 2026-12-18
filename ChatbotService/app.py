@@ -13,9 +13,16 @@ Retrieval-augmented generation (RAG):
 Without LLM_API_KEY, or when the model fails, is rate limited or times out, the reply is the best BM25 match as before
 (used when it contains at least half of the question's meaningful words), so the assistant always answers.
 
+Navigation: a request for directions ("chỉ đường tới B9", "dẫn tôi đến thư viện", "take me to C6") is recognised by
+rules, without calling the model. The destination is a room or building named in the question, else the one building
+whose own description states it outright ("Dãy nhà B9, nơi đặt Khoa Môi trường..." for "đường tới khoa môi trường").
+The reply then carries "navigation" and the app shows a "Chỉ đường" button that opens AR guidance there. A request
+whose destination is not found is answered as any other question.
+
 Contract used by the Backend (ChatbotApiService):
     POST /chat?format=tmp   header X-API-Key   body {message, history_id, user_id}
-    -> {"type": "text", "content": {"role": "assistant", "content": "<reply>"}}
+    -> {"type": "text", "content": {"role": "assistant", "content": "<reply>"},
+        "navigation": {"building_id", "building", "room", "label"} or null}
     GET /stats              header X-API-Key   -> usage since start (counts, tokens, Groq rate limits, latency)
 Usage is kept in memory and starts over when the service restarts; it never contains a question or an answer.
 """
@@ -67,13 +74,50 @@ FALLBACK = (
     "hoặc gửi câu hỏi tới trung tâm hỗ trợ trong phần Cài đặt."
 )
 
-SYSTEM_PROMPT = (
-    "Bạn là trợ lý của ứng dụng Agentic AR, ứng dụng dẫn đường bằng thực tế tăng cường trong khuôn viên "
-    "Trường Đại học Bách khoa - ĐHQG-HCM. Chỉ trả lời dựa trên phần DỮ LIỆU được cung cấp; không tự thêm vị trí, "
-    "số phòng, giờ mở cửa hay thông tin nào không có trong dữ liệu. Nếu dữ liệu không đủ để trả lời, hãy nói bạn "
-    "chưa có thông tin và gợi ý gửi câu hỏi tới trung tâm hỗ trợ trong phần Cài đặt. Trả lời bằng tiếng Việt, "
-    "ngắn gọn (tối đa 3 câu), không dùng định dạng Markdown."
+SYSTEM_PROMPT = """Bạn là trợ lý của ứng dụng Agentic AR, ứng dụng dẫn đường bằng thực tế tăng cường trong khuôn viên \
+Trường Đại học Bách khoa - ĐHQG-HCM.
+
+QUY TẮC
+1. Chỉ trả lời dựa trên phần DỮ LIỆU được cung cấp. Không tự thêm vị trí, số phòng, giờ mở cửa, số liệu hay thông tin \
+nào không có trong dữ liệu.
+2. Đọc dữ liệu cẩn thận: chỉ nói một khoa, phòng ban hay đơn vị nằm ở tòa nào khi dữ liệu khẳng định rõ, ví dụ \
+"Dãy nhà B9, nơi đặt Khoa X" hoặc "Nhà A4 có Văn phòng Y". Một tên chỉ được nhắc tới (ví dụ "Xưởng Cơ khí C1 của Khoa \
+Cơ khí" là nói về xưởng, không cho biết Khoa Cơ khí ở đâu; tên ngành học không cho biết vị trí) thì không suy ra vị trí.
+3. Nếu dữ liệu không đủ để trả lời, nói rõ bạn chưa có thông tin và gợi ý gửi câu hỏi tới trung tâm hỗ trợ trong \
+phần Cài đặt.
+4. Nếu người dùng muốn được dẫn đường mà chưa rõ điểm đến, gợi ý ghi tên tòa hoặc phòng (ví dụ "Chỉ đường tới B9") \
+hoặc chọn điểm đến trên trang AR.
+
+CÁCH TRẢ LỜI
+- Mặc định trả lời bằng tiếng Việt; người dùng hỏi bằng tiếng Anh thì trả lời bằng tiếng Anh.
+- Thân thiện, ngắn gọn, tối đa 3 câu.
+- Khi liệt kê nhiều mục, mỗi mục một dòng bắt đầu bằng "- ".
+- Không dùng định dạng Markdown khác (không in đậm, không tiêu đề, không bảng)."""
+
+NAVIGATION_REPLY = "Mình sẽ dẫn bạn tới {label}. Bấm nút \"Chỉ đường\" bên dưới để mở dẫn đường AR."
+NAVIGATION_REPLY_EN = "I can guide you to {label}. Tap the \"Chỉ đường\" (Directions) button below to start AR navigation."
+NAVIGATION_UNKNOWN = (
+    "Mình chưa biết địa điểm này ở tòa nào nên chưa chỉ đường được. Bạn thử ghi tên tòa hoặc phòng, "
+    "ví dụ \"Chỉ đường tới B9\", hoặc chọn điểm đến trên trang AR."
 )
+
+# Requests for directions (accents removed). "X ở đâu?" is a question, not a request: it is answered from the data.
+NAVIGATION_PATTERNS = [re.compile(p) for p in (
+    r"\bchi duong\b",
+    r"\bdan (?:(?:toi|minh|em|tui|anh|chi|ban|giup)\s+){0,2}(?:di\s+)?(?:den|toi|ra|vao|qua)\b",
+    r"\b(?:di|duong|lo trinh)\s+(?:den|toi|ra|qua|vao)\b",
+    r"\b(?:lam sao|cach)\s+(?:de\s+)?(?:di\s+)?(?:den|toi)\b",
+)]
+NAVIGATION_PATTERNS_EN = [re.compile(r"\b(?:navigate|directions?|route|way|take me|guide me|get)\s+to\b")]
+# Words of a request that are not part of the place's name.
+REQUEST_WORDS = set(
+    "chi duong dan den toi di ra vao qua lo trinh giup minh em tui anh ban nhe nha lam sao cach de cho xin hoi vui long "
+    "navigate directions direction route way take me guide get to the please how do i you".split()  # not "can" (căn)
+)
+NAVIGATION_WORDS = REQUEST_WORDS | {"toa", "phong", "khu"}
+# A description states where a unit is only when its name follows one of these words: "Dãy nhà B9, nơi đặt Khoa X",
+# "Nhà A4 có Văn phòng Y", "... và Trung tâm Z". "Xưởng Cơ khí C1 của Khoa Cơ khí" does not place the faculty.
+STATING_WORDS = {"dat", "co", "va"}
 
 app = FastAPI(title="Agentic AR assistant")
 
@@ -102,9 +146,11 @@ def fetch(table: str, select: str) -> list[dict]:
     return response.json()
 
 
-def build_documents() -> list[tuple[str, str, str]]:
-    """(text to match, reply, context line for the language model) for every answerable item."""
+def build_documents() -> tuple[list[tuple[str, str, str]], list[dict]]:
+    """(text to match, reply, context line for the language model) for every answerable item, and the places
+    (buildings and rooms) a request for directions can lead to."""
     docs: list[tuple[str, str, str]] = []
+    places: list[dict] = []
 
     answers: dict[str, str] = {}
     for a in fetch("answer", "question_id,content,create_date"):
@@ -120,6 +166,7 @@ def build_documents() -> list[tuple[str, str, str]]:
         if name:
             text = f"{name}: {about}" if about else f"{name} có trong bản đồ khuôn viên."
             docs.append((f"toa {name} {name} {about}", text, f"Tòa {text}"))
+            places.append(building_place(b["id"], name, about))
 
     floors = {f["id"]: f for f in fetch("floor", "id,building_id,floor_number,name")}
     for r in fetch("room", "floor_id,room_code,name,description"):
@@ -138,10 +185,98 @@ def build_documents() -> list[tuple[str, str, str]]:
             reply += f" {r['description']}"
         reply += " Bạn có thể chọn phòng này trong ô điểm đến của trang AR để được dẫn đường."
         docs.append((f"phong {code} {bname} {bname}-{code} {label} {r.get('description') or ''}", reply, reply))
-    return docs
+        if bname:
+            places.append(room_place(building.get("id"), bname, code, r.get("name")))
+    return docs, places
 
 
-_cache: dict = {"at": 0.0, "docs": [], "bm25": None}
+def is_code(word: str) -> bool:
+    """A building code such as "b9", "c6", "a4"."""
+    return re.fullmatch(r"[a-z]\d+[a-z]?", word) is not None
+
+
+def stated_in(about: list[str], part: list[str]) -> bool:
+    """True when the description opens with part or states it: part follows one of STATING_WORDS."""
+    n = len(part)
+    return n > 0 and any(about[i : i + n] == part and (i == 0 or about[i - 1] in STATING_WORDS)
+                         for i in range(len(about) - n + 1))
+
+
+def building_place(building_id: str, name: str, about: str) -> dict:
+    words = tokenize(name)
+    keys = [words]
+    if len(words) > 1 and is_code(words[0]):
+        keys.append(words[:1])  # "C1 - Xưởng" is also "C1"
+    label = f"tòa {name}" if words and is_code(words[0]) else name
+    return {"building_id": building_id, "building": name, "room": None, "label": label,
+            "keys": keys, "about": tokenize(about)}
+
+
+def room_place(building_id: str | None, building: str, code: str, name: str | None) -> dict:
+    full = code if code.lower().startswith(building.lower()) else f"{building}-{code}"
+    keys = [tokenize(full)]
+    if any(c.isalpha() for c in code):
+        keys.append(tokenize(code))
+    if name and any(re.search(r"[a-z]", w) and re.search(r"\d", w) for w in tokenize(name)):
+        keys.append(tokenize(name))  # "Phòng B9-202", "Phòng máy PM5"; not "Phòng 509", which two buildings have
+    shown = name.strip() if name and len(keys) > 1 + any(c.isalpha() for c in code) else f"phòng {full}"
+    return {"building_id": building_id, "building": building, "room": full, "label": f"{shown} (tòa {building})",
+            "keys": [k for k in keys if k], "about": []}
+
+
+def contains(words: list[str], part: list[str]) -> bool:
+    """True when part appears in words as consecutive words."""
+    n = len(part)
+    return n > 0 and any(words[i : i + n] == part for i in range(len(words) - n + 1))
+
+
+def wants_directions(message: str) -> tuple[bool, bool]:
+    """(asks for directions, asked in English)."""
+    text = " ".join(tokenize(message))
+    english = any(p.search(text) for p in NAVIGATION_PATTERNS_EN)
+    return english or any(p.search(text) for p in NAVIGATION_PATTERNS), english
+
+
+def find_destination(message: str, places: list[dict]) -> dict | None:
+    """The place a request for directions leads to: the room or building it names (the longest name wins, rooms
+    before buildings), else the only building whose own description contains the rest of the request word for word
+    ("khoa moi truong" in "... nơi đặt Khoa Môi trường ..."). None when there is no such place or several."""
+    words = tokenize(message)
+    best: dict[tuple, dict] = {}
+    best_size = 0
+    for place in places:
+        for key in place["keys"]:
+            size = len(key) + (100 if place["room"] else 0)
+            if size >= best_size and contains(words, key):
+                if size > best_size:
+                    best, best_size = {}, size
+                best[(place["building"], place["room"])] = place
+    if len(best) == 1:
+        return next(iter(best.values()))
+    if best:
+        return None  # the same name in several places
+    # A room of a known building that the data does not list yet ("B10-101"): its building, with the room.
+    for word in words:
+        code = re.fullmatch(r"([a-z]\d+[a-z]?)-([a-z0-9]+)", word)
+        building = next((p for p in places if not p["room"] and [code.group(1)] in p["keys"]), None) if code else None
+        if building:
+            return {**building, "room": word.upper(), "label": f"phòng {word.upper()} (tòa {building['building']})"}
+    # The unit the request names, as stated in one building's description.
+    start, end = 0, len(words)
+    while start < end and words[start] in REQUEST_WORDS:
+        start += 1
+    while end > start and (words[end - 1] in REQUEST_WORDS or words[end - 1] in STOPWORDS):
+        end -= 1
+    rest = words[start:end]
+    if len(rest) == 1 and is_code(rest[0]):  # a building code the map lacks ("A2"): the one place it is part of
+        found = [p for p in places if not p["room"] and contains(p["about"], rest)]
+    elif len(rest) >= 2:  # one ordinary word says too little
+        found = [p for p in places if not p["room"] and stated_in(p["about"], rest)]
+    else:
+        found = []
+    return found[0] if len(found) == 1 else None
+
+_cache: dict = {"at": 0.0, "docs": [], "bm25": None, "places": []}
 _llm: dict = {"last_error": None, "last_ok": None}  # what /health reports about the model (never the key)
 _embedding: dict = {"last_error": None, "last_ok": None}  # same for Jina
 _vectors: dict[str, np.ndarray] = {}  # context line -> embedding; only new or edited items are embedded again
@@ -149,7 +284,8 @@ _vectors: dict[str, np.ndarray] = {}  # context line -> embedding; only new or e
 # Usage since start, for the admin page (GET /stats). Counts and numbers only, never a question or an answer.
 ICT = timezone(timedelta(hours=7))
 DAYS_KEPT = 14
-OUTCOMES = ("model", "bm25", "guide", "error")  # who wrote the reply: the language model, BM25, the fallback text
+# Who wrote the reply: the language model, BM25, the fallback text, the directions rule; or the data was unavailable.
+OUTCOMES = ("model", "bm25", "guide", "navigation", "error")
 RATE_LIMIT_HEADERS = {  # sent by Groq with every reply: requests per day, tokens per minute
     "requests_limit": "x-ratelimit-limit-requests",
     "requests_remaining": "x-ratelimit-remaining-requests",
@@ -213,8 +349,9 @@ reset_usage()
 
 def index():
     if _cache["bm25"] is None or time.time() - _cache["at"] > CACHE_SECONDS:
-        docs = build_documents()
-        _cache.update(at=time.time(), docs=docs, bm25=BM25Okapi([tokenize(doc[0]) for doc in docs]) if docs else None)
+        docs, places = build_documents()
+        _cache.update(at=time.time(), docs=docs, places=places,
+                      bm25=BM25Okapi([tokenize(doc[0]) for doc in docs]) if docs else None)
     return _cache["docs"], _cache["bm25"]
 
 
@@ -324,10 +461,29 @@ def generate(message: str, context: list[str]) -> str:
     return text
 
 
+def navigate(message: str) -> tuple[str, dict] | None:
+    """(reply, navigation) for a request for directions to a known place; None otherwise."""
+    asks, english = wants_directions(message)
+    if not asks:
+        return None
+    index()
+    place = find_destination(message, _cache["places"])
+    if not place:
+        return None
+    template = NAVIGATION_REPLY_EN if english else NAVIGATION_REPLY
+    navigation = {k: place[k] for k in ("building_id", "building", "room", "label")}
+    return template.format(label=place["label"]), navigation
+
+
 def answer(message: str) -> tuple[str, str]:
     """The reply and who wrote it: "model", "bm25" or "guide" (the fallback text)."""
-    reply, context = retrieve(message)
+    asks_directions = wants_directions(message)[0]
+    # "chỉ đường tới hồ bơi": search for the place, not for "chỉ đường" (which a support answer may contain).
+    query = " ".join(w for w in tokenize(message) if w not in NAVIGATION_WORDS) if asks_directions else message
+    reply, context = retrieve(query)
     retrieved = "guide" if reply == FALLBACK else "bm25"
+    if reply == FALLBACK and asks_directions:
+        reply = NAVIGATION_UNKNOWN  # asked for directions to a place the data does not have
     if not LLM_KEY or not context:
         return reply, retrieved
     count(llm_calls=1)
@@ -357,14 +513,19 @@ def chat(request: ChatRequest, x_api_key: str = Header(default="")):
     if not API_KEY or not hmac.compare_digest(x_api_key, API_KEY):
         raise HTTPException(status_code=401, detail="Invalid API key")
     started = time.perf_counter()
+    navigation = None
     try:
-        reply, outcome = answer(request.message)
+        directions = navigate(request.message)
+        if directions:
+            (reply, navigation), outcome = directions, "navigation"
+        else:
+            reply, outcome = answer(request.message)
     except httpx.HTTPError:
         count(questions=1, error=1)
         raise HTTPException(status_code=503, detail="Campus data unavailable")
     _latencies.append((time.perf_counter() - started) * 1000)
     count(questions=1, **{outcome: 1})
-    return {"type": "text", "content": {"role": "assistant", "content": reply}}
+    return {"type": "text", "content": {"role": "assistant", "content": reply}, "navigation": navigation}
 
 
 def percentile(values: list[float], share: float) -> float:

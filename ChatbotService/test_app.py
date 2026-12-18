@@ -228,7 +228,7 @@ def test_passages_are_embedded_once_and_reused(monkeypatch):
 
 def test_both_rankings_reach_the_context(monkeypatch):
     fake = use_jina(monkeypatch, FakeJina())
-    reply("B9-104 chỉ đường")  # BM25 finds the room, embeddings find the camera/arrow support answer
+    reply("B9-104 không thấy mũi tên")  # BM25 finds the room, embeddings find the camera/arrow support answer
     context = context_of(fake)
     assert "B9-104" in context and "quyền camera" in context
 
@@ -287,7 +287,7 @@ def test_stats_count_who_wrote_each_reply(monkeypatch):
     use_model(monkeypatch, groq_reply())
     reply("Tòa B9 ở đâu?")
     body = stats().json()
-    assert body["answers"] == {"questions": 3, "model": 1, "bm25": 1, "guide": 1, "error": 0}
+    assert body["answers"] == {"questions": 3, "model": 1, "bm25": 1, "guide": 1, "navigation": 0, "error": 0}
     assert body["latency_ms"]["count"] == 3 and body["latency_ms"]["p95"] is not None
     day = body["daily"][-1]
     assert day["questions"] == 3 and day["model"] == 1 and day["llm_tokens"] == 150
@@ -330,3 +330,108 @@ def test_stats_count_embedding_tokens(monkeypatch):
 def test_stats_never_hold_a_question():
     reply("câu hỏi riêng tư số 12345")
     assert "12345" not in str(stats().json())
+
+
+# ---------------------------------------------------------------- directions
+
+
+PLACES = {
+    **TABLES,
+    "building": TABLES["building"] + [
+        {"id": "c1", "name": "C1 - Xưởng", "content": "Xưởng Cơ khí C1 của Khoa Cơ khí, nơi sinh viên thực tập."},
+        {"id": "b3", "name": "B3", "content": "Dãy nhà B3, nơi đặt Phòng Đào tạo."},
+        {"id": "bx", "name": "Bãi xe B3", "content": "Bãi xe B3 - cơ sở 1."},
+        {"id": "b6", "name": "B6", "content": "Dãy nhà B6, nơi đặt Khoa Môi trường và Tài nguyên."},
+    ],
+}
+
+
+def use_places():
+    bot.fetch = lambda table, select: PLACES[table]
+
+
+def chat(message):
+    response = ask(message)
+    assert response.status_code == 200
+    return response.json()
+
+
+def navigation_to(message):
+    return chat(message)["navigation"]
+
+
+def test_a_request_for_directions_to_a_building_opens_navigation():
+    use_places()
+    body = chat("Chỉ đường tới B9")
+    assert body["navigation"] == {"building_id": "b9", "building": "B9", "room": None, "label": "tòa B9"}
+    assert body["content"]["content"] == bot.NAVIGATION_REPLY.format(label="tòa B9")
+    assert navigation_to("dẫn tôi đến thư viện")["building"] == "Thư viện"
+    assert navigation_to("đi tới B3 như thế nào")["building"] == "B3"
+    assert navigation_to("Làm sao để đến bãi xe B3?")["building"] == "Bãi xe B3", "the longest name wins"
+    assert navigation_to("đường đến xưởng C1")["building"] == "C1 - Xưởng"
+    assert navigation_to("đi tới bãi xe")["building"] == "Bãi xe B3", "a description that opens with the words"
+
+
+def test_a_request_for_directions_to_a_room_names_its_building():
+    use_places()
+    assert navigation_to("chỉ đường tới phòng B9-104") == {
+        "building_id": "b9", "building": "B9", "room": "B9-104", "label": "phòng B9-104 (tòa B9)"}
+    assert navigation_to("dẫn mình đến B9-202")["room"] == "B9-202"
+
+
+def test_a_unit_leads_to_the_building_whose_description_states_it():
+    use_places()
+    assert navigation_to("Chỉ đường tới khoa môi trường")["building"] == "B6"
+    assert navigation_to("đường tới phòng đào tạo")["building"] == "B3"
+    # "Xưởng Cơ khí C1 của Khoa Cơ khí" mentions the faculty; it does not say where the faculty is.
+    assert navigation_to("chỉ đường tới khoa cơ khí") is None
+    assert navigation_to("chỉ đường cho mình tới khoa môi trường và tài nguyên")["building"] == "B6"
+
+
+def test_rooms_the_data_does_not_list_lead_to_their_building_and_shared_names_lead_nowhere():
+    use_places()
+    assert navigation_to("dẫn tôi đi tới B9-301") == {
+        "building_id": "b9", "building": "B9", "room": "B9-301", "label": "phòng B9-301 (tòa B9)"}
+    tables = {**PLACES, "room": PLACES["room"] + [
+        {"floor_id": "f1", "room_code": "509", "name": "Phòng 509", "description": None},
+        {"floor_id": "f9", "room_code": "509", "name": "Phòng 509", "description": None}]}
+    tables["floor"] = PLACES["floor"] + [{"id": "f9", "building_id": "b3", "floor_number": 5, "name": "Tầng 5"}]
+    bot.fetch = lambda table, select: tables[table]
+    assert navigation_to("chỉ đường tới phòng 509") is None, "two buildings have a room 509"
+
+
+def test_questions_are_not_requests_for_directions():
+    use_places()
+    for question in ("Tòa B9 ở đâu?", "B9 là gì", "Khoa Môi trường thuộc tòa nào?", "Thư viện"):
+        body = chat(question)
+        assert body["navigation"] is None, question
+
+
+def test_directions_in_english():
+    use_places()
+    body = chat("Take me to B9 please")
+    assert body["navigation"]["building"] == "B9"
+    assert body["content"]["content"] == bot.NAVIGATION_REPLY_EN.format(label="tòa B9")
+
+
+def test_directions_to_an_unknown_place_say_so_without_a_button():
+    use_places()
+    body = chat("chỉ đường tới hồ bơi")
+    assert body["navigation"] is None
+    assert body["content"]["content"] == bot.NAVIGATION_UNKNOWN
+
+
+def test_directions_need_no_model_call_and_are_counted(monkeypatch):
+    use_places()
+    calls = []
+    monkeypatch.setattr(bot, "LLM_KEY", "groq-key")
+    monkeypatch.setattr(bot.httpx, "post", lambda *a, **k: calls.append(a) or (_ for _ in ()).throw(AssertionError()))
+    assert navigation_to("chỉ đường tới B9")["building"] == "B9"
+    assert calls == []
+    assert stats().json()["answers"]["navigation"] == 1
+
+
+def test_the_prompt_asks_for_explicit_locations_and_the_users_language():
+    prompt = bot.SYSTEM_PROMPT
+    assert "khẳng định rõ" in prompt and "Xưởng Cơ khí C1" in prompt
+    assert "tiếng Anh" in prompt and "Chỉ trả lời dựa trên phần DỮ LIỆU" in prompt
