@@ -11,7 +11,9 @@ Trả lời câu hỏi của trợ lý trong app từ dữ liệu trên trang qu
 
 Không có ngữ cảnh thì trả câu hướng dẫn, không gọi mô hình. Chưa đặt `LLM_API_KEY`, hoặc mô hình lỗi, vượt giới hạn lượt gọi (gói miễn phí của Groq: 10 lượt/phút, 100 lượt/ngày) hay quá `LLM_TIMEOUT` giây (mặc định 8, vì ứng dụng chỉ chờ 15 giây), thì trả câu khớp nhất của BM25 như trước (nếu chứa ít nhất một nửa số từ có nghĩa của câu hỏi), nên trợ lý luôn có câu trả lời.
 
-Backend gọi `POST /chat?format=tmp` (header `X-API-Key`, body `{message, history_id, user_id}`) và nhận `{"type":"text","content":{"role":"assistant","content":"..."}}`. Backend lưu câu hỏi và câu trả lời vào bảng `chatbox`.
+Backend gọi `POST /chat?format=tmp` (header `X-API-Key`, body `{message, history_id, user_id}`) và nhận `{"type":"text","content":{"role":"assistant","content":"..."},"navigation":null}`. Backend lưu câu hỏi và câu trả lời vào bảng `chatbox`.
+
+**Chỉ đường từ chat.** Câu xin chỉ đường ("chỉ đường tới B9", "dẫn tôi đến thư viện", "đường tới khoa môi trường", "take me to C6") được nhận ra bằng luật, không gọi mô hình. Điểm đến là phòng hoặc tòa được nêu tên (tên dài nhất thắng, phòng trước tòa; một tên có ở nhiều nơi thì không chọn), rồi đến một phòng chưa có trong dữ liệu của một tòa đã biết ("B10-101"), cuối cùng là tòa duy nhất mà mô tả khẳng định rõ đơn vị đó ("Dãy nhà B9, nơi đặt Khoa X", "Nhà A4 có Y", "... và Z"; "Xưởng C1 *của* Khoa Cơ khí" không tính). Khi tìm được, phản hồi có `navigation: {building_id, building, room, label}` và app hiện nút "Chỉ đường" mở dẫn đường AR; không tìm được thì trả lời như câu hỏi thường. Thống kê tính các câu này vào `navigation`.
 
 ## Chạy và kiểm thử
 
@@ -32,4 +34,4 @@ Cấu hình một lần trên Azure Portal (không đưa vào Git):
 
 `GET /health` cho biết model ngôn ngữ và model vector đang dùng, đã có khóa chưa (`key_set`), số vector đang giữ và lần gọi thành công hoặc lỗi gần nhất của từng dịch vụ; không bao giờ trả khóa.
 
-`GET /stats` (cần header `X-API-Key` như `/chat`) trả số liệu từ lần khởi động gần nhất cho trang quản trị: số câu hỏi theo người viết câu trả lời (mô hình, BM25, câu hướng dẫn, lỗi), số lượt gọi và token của Groq và Jina, hạn mức Groq đọc từ header `x-ratelimit-*` (lượt gọi còn lại trong ngày, token còn lại trong phút), thời gian xử lý và tổng theo ngày (giờ Việt Nam, 14 ngày). Số liệu nằm trong bộ nhớ nên về 0 khi dịch vụ khởi động lại, và không chứa câu hỏi hay câu trả lời. Backend đọc nó qua `GET /api/v1/admin/chatbot/status` (chỉ Admin).
+`GET /stats` (cần header `X-API-Key` như `/chat`) trả số liệu từ lần khởi động gần nhất cho trang quản trị: số câu hỏi theo người viết câu trả lời (mô hình, BM25, câu hướng dẫn, chỉ đường, lỗi), số lượt gọi và token của Groq và Jina, hạn mức Groq đọc từ header `x-ratelimit-*` (lượt gọi còn lại trong ngày, token còn lại trong phút), thời gian xử lý và tổng theo ngày (giờ Việt Nam, 14 ngày). Số liệu nằm trong bộ nhớ nên về 0 khi dịch vụ khởi động lại, và không chứa câu hỏi hay câu trả lời. Backend đọc nó qua `GET /api/v1/admin/chatbot/status` (chỉ Admin).
