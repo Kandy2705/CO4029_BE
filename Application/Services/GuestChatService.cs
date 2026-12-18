@@ -28,7 +28,11 @@ public class GuestChatService
         try
         {
             var answer = await chatbot.AskAsync(message, historyId, userId: null);
-            return new GuestChatResponse { Reply = ChatboxService.ReplyText(answer) };
+            return new GuestChatResponse
+            {
+                Reply = ChatboxService.ReplyText(answer),
+                Navigation = ChatboxService.Navigation(answer),
+            };
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {

@@ -40,9 +40,12 @@ public class ChatboxService
         EnsureCanReadHistory(user, history);
 
         string reply;
+        ChatNavigationResponse? navigation = null;
         try
         {
-            reply = ReplyText(await chatbotApiService.AskAsync(request.Content!, request.History_id!, user.id));
+            var response = await chatbotApiService.AskAsync(request.Content!, request.History_id!, user.id);
+            reply = ReplyText(response);
+            navigation = Navigation(response);
         }
         catch (HttpRequestException)
         {
@@ -59,7 +62,23 @@ public class ChatboxService
         {
             content = reply, contact_person = AssistantSender, contact_time = now.AddMilliseconds(1), history_id = history.id,
         });
-        return new[] { ChatboxMapper.ToReponse(question), ChatboxMapper.ToReponse(answer) };
+        var answerResponse = ChatboxMapper.ToReponse(answer);
+        answerResponse.Navigation = navigation;
+        return new[] { ChatboxMapper.ToReponse(question), answerResponse };
+    }
+
+    /// <summary>The place the chatbot offers to guide to, or null when it offers none (or names no building).</summary>
+    public static ChatNavigationResponse? Navigation(ChatbotApiResponse? response)
+    {
+        if (response?.navigation is not { } place || string.IsNullOrWhiteSpace(place.building))
+            return null;
+        return new ChatNavigationResponse
+        {
+            BuildingId = string.IsNullOrWhiteSpace(place.building_id) ? null : place.building_id,
+            Building = place.building.Trim(),
+            Room = string.IsNullOrWhiteSpace(place.room) ? null : place.room.Trim(),
+            Label = string.IsNullOrWhiteSpace(place.label) ? place.building.Trim() : place.label.Trim(),
+        };
     }
 
     public const string UserSender = "User";

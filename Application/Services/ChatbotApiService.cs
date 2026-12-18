@@ -5,7 +5,10 @@ using Microsoft.Extensions.Configuration;
 namespace CO4029_BE.Application.Services;
 
 public record ChatbotApiRequest(string message, string history_id, string? user_id);
-public record ChatbotApiResponse(string type, JsonElement? content);
+/// <summary>A place the assistant offers to guide to ("chỉ đường tới B9"); room is null for a building.</summary>
+public record ChatbotNavigation(string? building_id, string? building, string? room, string? label);
+
+public record ChatbotApiResponse(string type, JsonElement? content, ChatbotNavigation? navigation = null);
 
 public class ChatbotApiService
 {
