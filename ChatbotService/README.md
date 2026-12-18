@@ -4,7 +4,7 @@ Trả lời câu hỏi của trợ lý trong app từ dữ liệu trên trang qu
 
 1. **Truy xuất lai (hybrid):** câu hỏi được so với các câu hỏi hỗ trợ đã có trả lời, các tòa nhà (tên + "Mô tả") và các phòng theo hai cách:
    - BM25 ([rank_bm25](https://github.com/dorianbrown/rank_bm25)) theo từ, đã bỏ dấu: các mục có điểm dương;
-   - tìm theo nghĩa bằng vector của Jina (`JINA_MODEL`, mặc định `jina-embeddings-v3`, 1024 chiều): các mục có độ tương đồng cosine với câu hỏi từ `MIN_SIMILARITY` (mặc định 0,35) trở lên.
+   - tìm theo nghĩa bằng vector của Jina (`JINA_MODEL`, mặc định `jina-embeddings-v3`, 1024 chiều): các mục có độ tương đồng cosine với câu hỏi từ `MIN_SIMILARITY` (mặc định 0,25) trở lên. Ngưỡng này chọn từ câu hỏi thật ngày 18/12/2026: câu không liên quan có điểm cao nhất 0,14, câu liên quan từ 0,30 đến 0,50; `/health` hiện 3 điểm cao nhất của câu hỏi gần nhất (chỉ con số) để chỉnh tiếp.
 
    Hai danh sách được gộp bằng Reciprocal Rank Fusion: điểm = Σ trọng số / (`RRF_K` + thứ hạng), `RRF_K` = 60, trọng số `BM25_WEIGHT` = `VECTOR_WEIGHT` = 1. `TOP_K` (mặc định 5) mục đứng đầu là ngữ cảnh. Vector của dữ liệu được giữ trong bộ nhớ, chỉ mục mới hoặc vừa sửa mới được gửi lại cho Jina. Chưa đặt `JINA_API_KEY` hoặc Jina lỗi thì chỉ dùng BM25.
 2. **Sinh câu trả lời:** câu hỏi và ngữ cảnh được gửi tới mô hình ngôn ngữ qua API tương thích OpenAI với chỉ dẫn chỉ trả lời dựa trên ngữ cảnh. Mặc định dùng Groq (`LLM_URL=https://api.groq.com/openai/v1`, gói miễn phí) với model `LLM_MODEL=openai/gpt-oss-120b`, suy luận ở mức `low` và không trả phần suy luận về.
