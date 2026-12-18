@@ -198,7 +198,11 @@ def semantic_ranking(message: str, docs: list) -> list[int]:
         print(f"Jina unavailable, using BM25 only: {_embedding['last_error']}", flush=True)
         return []
     order = np.argsort(-similarity, kind="stable")
-    return [int(i) for i in order if similarity[i] >= MIN_SIMILARITY]
+    matches = [int(i) for i in order if similarity[i] >= MIN_SIMILARITY]
+    # Numbers only (no question, no item), to calibrate MIN_SIMILARITY from /health.
+    _embedding["last_top_similarity"] = [round(float(similarity[i]), 3) for i in order[:3]]
+    _embedding["last_matches"] = len(matches)
+    return matches
 
 
 def rrf(rankings: list[list[int]], weights: list[float]) -> list[int]:
@@ -273,7 +277,8 @@ def health():
     return {
         "ok": True,
         "llm": {"model": LLM_MODEL, "key_set": bool(LLM_KEY), **_llm},
-        "embedding": {"model": JINA_MODEL, "key_set": bool(JINA_KEY), "cached": len(_vectors), **_embedding},
+        "embedding": {"model": JINA_MODEL, "key_set": bool(JINA_KEY), "cached": len(_vectors),
+                      "min_similarity": MIN_SIMILARITY, **_embedding},
     }
 
 
